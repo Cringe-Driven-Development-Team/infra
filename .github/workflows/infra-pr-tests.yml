@@ -1,0 +1,78 @@
+name: Infra PR tests
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    name: Infra PR tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    env:
+      COMPOSE_CLI: docker compose
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # Test the merge tree, but select from the entire PR's base...head diff.
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.13'
+      - name: Select integrations
+        id: select
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          git diff --no-renames --name-only -z "$BASE_SHA...$HEAD_SHA" > "$RUNNER_TEMP/infra-pr-paths"
+          python3 scripts/select_infra_pr_tests.py < "$RUNNER_TEMP/infra-pr-paths" > "$RUNNER_TEMP/infra-pr-groups"
+          if test -s "$RUNNER_TEMP/infra-pr-groups"; then
+            echo 'integrations=true' >> "$GITHUB_OUTPUT"
+          fi
+          cat "$RUNNER_TEMP/infra-pr-groups"
+      - name: Driver and selector tests (always)
+        run: |
+          set -euo pipefail
+          python3 -m unittest discover -s scripts -p test_select_infra_pr_tests.py -v
+          cd ansible/tests
+          python3 -m unittest -v test_microservices_deploy.PreflightTests test_microservices_deploy.Readiness
+      - name: Integration dependencies
+        if: steps.select.outputs.integrations == 'true'
+        run: |
+          set -euo pipefail
+          python3 -m pip install -r ansible/deploy-requirements.txt
+          ansible-galaxy collection install -r ansible/requirements.yml
+          ansible-playbook --version
+          if grep -Eq '^(microservices|app|hooks|githubbot)$' "$RUNNER_TEMP/infra-pr-groups"; then
+            docker compose version
+          fi
+          if grep -Eq '^(mtls|probes|auxiliary)$' "$RUNNER_TEMP/infra-pr-groups"; then
+            openssl version
+          fi
+          if grep -qx backup "$RUNNER_TEMP/infra-pr-groups"; then
+            sudo apt-get update
+            sudo apt-get install -y restic
+            restic version
+          fi
+          # Auxiliary fixtures exercise root-owned release-state writes via become.
+          if grep -qx auxiliary "$RUNNER_TEMP/infra-pr-groups"; then
+            sudo -n true
+          fi
+      - name: Selected integrations
+        if: steps.select.outputs.integrations == 'true'
+        run: |
+          set -euo pipefail
+          mapfile -t groups < "$RUNNER_TEMP/infra-pr-groups"
+          python3 scripts/select_infra_pr_tests.py --targets "${groups[@]}" > "$RUNNER_TEMP/infra-pr-targets"
+          mapfile -t targets < "$RUNNER_TEMP/infra-pr-targets"
+          test "${#targets[@]}" -gt 0
+          cd ansible/tests
+          python3 -m unittest -v "${targets[@]}"

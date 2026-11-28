@@ -9,9 +9,6 @@ from pathlib import Path
 from unittest import TestCase
 from unittest.mock import patch
 
-from jinja2 import Environment, StrictUndefined
-import yaml
-
 driver = Path(__file__).resolve().parents[1] / 'roles/microservices/files/deploy.py'
 
 
@@ -201,7 +198,12 @@ class PreflightTests(TestCase):
             self.assertEqual(deployment.result['checks']['onlineconf'],
                              {'image': 'passed', 'ready': 'passed', 'smoke': 'unknown'})
 
+
+class TemplateTests(TestCase):
     def test_compose_uses_private_binds_and_only_environments_gets_runtime_credentials(self):
+        from jinja2 import Environment, StrictUndefined
+        import yaml
+
         command = shlex.split(os.environ.get('COMPOSE_CLI', 'docker compose'))
         if not command or shutil.which(command[0]) is None:
             self.skipTest('Compose CLI is required')
@@ -239,6 +241,8 @@ class PreflightTests(TestCase):
         self.assertIn('/run/secrets/runtime', {v['target'] for v in services['environments']['volumes']})
 
     def test_prometheus_inventory_contains_private_paths_and_can_be_disabled(self):
+        from jinja2 import Environment, StrictUndefined
+
         jinja = Environment(undefined=StrictUndefined)
         jinja.filters['to_json'] = json.dumps
         template = jinja.from_string((driver.parents[1] / 'templates/prometheus-targets.json.j2').read_text())
