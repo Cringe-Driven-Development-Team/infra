@@ -18,7 +18,7 @@
     "worker-src 'self'",
     "base-uri 'none'",
     "form-action 'self'",
-    "frame-src 'self'",
+    "frame-ancestors 'none'",
 ] | join('; ') %}
 {% set report_only = caddy_csp_report_only | default(true) | bool %}
 {% set csp_header = 'Content-Security-Policy-Report-Only' if report_only else 'Content-Security-Policy' %}
@@ -60,23 +60,14 @@ http://:9180 {
 
 	# Всё остальное — BFF: HTML с пользователем, HTTP API /api/*, публичные файлы сборки. Чанки JS и CSS
 	# браузер берёт с CDN каталога своего релиза напрямую. До первой выкатки BFF — заглушка.
+	handle {
 {% if caddy_bff_enabled | default(caddy_bff_deployed) | bool %}
-	@embed {
-		path /embed/*
-		path_regexp ^/embed/
-	}
-	# Встраивать можно только документы из пространства /embed/.
-{% for matcher, ancestors in [('@embed', "'self'"), ('', "'none'")] %}
-	handle{{ ' ' ~ matcher if matcher else '' }} {
 		reverse_proxy bff:3000 {
 			header_down -{{ other_csp_header }}
-			header_down {{ csp_header }} "{{ caddy_csp }}; frame-ancestors {{ ancestors }}"
+			header_down {{ csp_header }} "{{ caddy_csp }}"
 		}
-	}
-{% endfor %}
 {% else %}
-	handle {
 		respond "BFF is not deployed" 503
-	}
 {% endif %}
+	}
 }
