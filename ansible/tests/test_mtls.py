@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import socket
 import ssl
 import subprocess
 import sys
@@ -164,6 +165,7 @@ class DailyRenewal(LocalCA):
         self.loaded = self.root / 'loaded'
         self.loaded.mkdir()
         self.requests = []
+        self.authenticated_connections = []
         self.keyed_status = {}
         self.ports = {}
         fixture = self
@@ -194,7 +196,9 @@ class DailyRenewal(LocalCA):
                             return ssl.ALERT_DESCRIPTION_UNRECOGNIZED_NAME
 
                     context.sni_callback = check_sni
-                    return context.wrap_socket(sock, server_side=True), addr
+                    connection = context.wrap_socket(sock, server_side=True)
+                    fixture.authenticated_connections.append(self.service)
+                    return connection, addr
 
         for service in self.services:
             server = Server(('127.0.0.1', 0), Handler)
@@ -272,6 +276,7 @@ esac
         vars_file.write_text(json.dumps(variables))
         self.events.write_text('')
         self.requests.clear()
+        self.authenticated_connections.clear()
         result = subprocess.run(['ansible-playbook', '-i', str(self.inventory), 'renew-mtls.yml',
                                  '-e', '@' + str(vars_file)], env=self.environment, cwd=ANSIBLE,
                                 capture_output=True, text=True, timeout=180)
@@ -298,6 +303,30 @@ esac
         self.assertEqual(restarted, ['bff', *self.services])
         self.assertEqual([name for name, _ in self.requests],
                          ['identity', 'identity', 'workspace', 'workspace', 'onlineconf', 'onlineconf'])
+
+    def test_untrusted_served_leaf_is_repaired_but_a_missing_peer_is_not_restarted(self):
+        self.assertEqual(self.daily(), ['bff', *self.services])
+        with socket.socket() as unused_port:
+            unused_port.bind(('127.0.0.1', 0))
+            ports = dict(self.ports, workspace={'http': unused_port.getsockname()[1]})
+            self.assertEqual(self.daily(failure='Certificate check failed for workspace (tls).',
+                                        microservices_ports=ports), [])
+
+        # A running service still has a leaf issued by the old CA. Its disk files are current.
+        old_cert, old_key = self.new_ca('retired')
+        openssl('req', '-new', '-key', str(self.loaded / 'workspace.key'),
+                '-subj', '/CN=workspace.internal.cellestial.ru',
+                '-addext', 'subjectAltName=DNS:workspace.internal.cellestial.ru',
+                '-addext', 'basicConstraints=critical,CA:FALSE', '-addext', 'extendedKeyUsage=serverAuth',
+                '-CA', str(old_cert), '-CAkey', str(old_key), '-days', '30',
+                '-out', str(self.loaded / 'workspace.crt'))
+        (self.root / 'freeze-workspace').touch()
+        failure = "Daily mTLS failed for workspace: {'owner': 'workspace', 'stage': 'tls'}"
+        self.assertEqual(self.daily(failure=failure), ['workspace'])
+        self.assertNotIn('workspace', self.authenticated_connections)
+        (self.root / 'freeze-workspace').unlink()
+        self.assertEqual(self.daily(), ['workspace'])
+        self.assertEqual([name for name, _ in self.requests].count('workspace'), 2)
 
     def test_daily_lifecycle_and_interrupted_replacement(self):
         self.assertEqual(self.daily(), ['bff', *self.services])

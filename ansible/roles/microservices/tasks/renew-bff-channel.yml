@@ -70,7 +70,24 @@
         - not bff_mtls_client
         - bff_mtls_container.stdout_lines | length == 1
 
-    - name: Restart only the container with unapplied files or a different verified leaf
+    # A retired CA or an expired leaf can stop strict verification before it returns a fingerprint.
+    # The anonymous handshake may end in certificate_required. Only x509 parsing matters here.
+    - name: Read the leaf from the backend's own published port without BFF credentials
+      ansible.builtin.shell:
+        cmd: >-
+          timeout 10 openssl s_client -showcerts -connect {{ (bff_mtls_backend_address ~ ':' ~ microservices_ports[service].http) | quote }}
+          -servername {{ microservices_tls[service].san | quote }} </dev/null 2>/dev/null
+          | openssl x509 -noout -sha256 -fingerprint
+      register: bff_mtls_local_leaf
+      changed_when: false
+      failed_when: false
+      when: bff_mtls_before is not skipped and bff_mtls_before.rc not in [0, 42]
+
+    - name: Restart only the container with unapplied files or a different leaf
+      vars:
+        fingerprint: >-
+          {{ bff_mtls_before.stdout if bff_mtls_before.rc in [0, 42] else
+             bff_mtls_local_leaf.stdout if bff_mtls_local_leaf.rc == 0 else '' }}
       ansible.builtin.command:
         argv: [docker, restart, "{{ bff_mtls_container.stdout_lines[0] }}"]
       delegate_to: "{{ bff_mtls_owner_host }}"
@@ -78,7 +95,7 @@
       changed_when: true
       when: >-
         bff_mtls_container.stdout_lines | length > 1 or
-        (not bff_mtls_client and bff_mtls_before.rc in [0, 42] and bff_mtls_before.stdout != bff_mtls_installed.stdout)
+        (not bff_mtls_client and fingerprint | length > 0 and fingerprint != bff_mtls_installed.stdout)
 
     - name: Wait for the BFF to become healthy with its client certificate
       ansible.builtin.command:
