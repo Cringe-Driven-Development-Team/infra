@@ -47,6 +47,7 @@ GROUPS = {
         'targets': ('test_backend_probes',),
         'paths': ('ansible/roles/app/*', 'ansible/deploy-backend.yml', 'ansible/deploy-bff.yml',
                   'ansible/renew-mtls.yml', 'ansible/verify.yml',
+                  'ansible/roles/microservices/tasks/https.yml', 'ansible/roles/microservices/tasks/main.yml',
                   'ansible/inventory/group_vars/backend/*', 'ansible/inventory/group_vars/gateway/*',
                   'ansible/tests/test_backend_probes.py', 'ansible/tests/docker_stub.py'),
     },
