@@ -1,10 +1,14 @@
 """mtls-cert.yml (infra#160) on a local directory with a test CA: issue, keep, renew, rotate."""
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
 from pathlib import Path
+import shutil
+import ssl
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 
 import yaml
@@ -16,7 +20,7 @@ def openssl(*args, check=True):
     return subprocess.run(['openssl', *args], capture_output=True, text=True, check=check)
 
 
-class MtlsCertificates(unittest.TestCase):
+class LocalCA(unittest.TestCase):
     def setUp(self):
         directory = tempfile.TemporaryDirectory(prefix='cdd-mtls-test-')
         self.addCleanup(directory.cleanup)
@@ -36,6 +40,9 @@ class MtlsCertificates(unittest.TestCase):
                 '-addext', 'keyUsage=critical,keyCertSign,cRLSign')
         return cert, key
 
+
+
+class MtlsCertificates(LocalCA):
     def run_role(self, name='server', **extra):
         uid = os.getuid()
         defaults = yaml.safe_load((ANSIBLE / 'roles/app/defaults/main.yml').read_text())
@@ -144,6 +151,202 @@ class MtlsCertificates(unittest.TestCase):
             play_output = self.run_role(app_mtls_cert_days=10, app_mtls_renew_days=10)
         self.assertIsNone(play_output)
         self.assertIn('app_mtls_cert_days > app_mtls_renew_days > 0', str(error.exception))
+
+
+class DailyRenewal(LocalCA):
+    services = ('identity', 'workspace', 'onlineconf')
+    test_key = 'fake-private-daily-key'
+
+    def setUp(self):
+        super().setUp()
+        self.gateway = self.root / 'gateway'
+        self.projects = self.root / 'backend/microservices'
+        self.loaded = self.root / 'loaded'
+        self.loaded.mkdir()
+        self.requests = []
+        self.keyed_status = {}
+        self.ports = {}
+        fixture = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def do_GET(self):
+                fixture.requests.append((self.server.service, self.path))
+                status = fixture.keyed_status.get(self.server.service, 401)
+                self.send_response(status if self.headers.get('X-BFF-Key') == fixture.test_key else 403)
+                self.end_headers()
+
+        # The test servers present exactly what their container loaded at its last restart.
+        class Server(ThreadingHTTPServer):
+            def get_request(self):
+                sock, addr = super().get_request()
+                with sock:
+                    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+                    context.load_cert_chain(fixture.loaded / (self.service + '.crt'),
+                                            fixture.loaded / (self.service + '.key'))
+                    context.load_verify_locations(fixture.ca[0])
+                    context.verify_mode = ssl.CERT_REQUIRED
+
+                    def check_sni(sock, name, context):
+                        if name != self.service + '.internal.cellestial.ru':
+                            return ssl.ALERT_DESCRIPTION_UNRECOGNIZED_NAME
+
+                    context.sni_callback = check_sni
+                    return context.wrap_socket(sock, server_side=True), addr
+
+        for service in self.services:
+            server = Server(('127.0.0.1', 0), Handler)
+            server.service = service
+            self.ports[service] = {'http': server.server_port}
+            threading.Thread(target=server.serve_forever, daemon=True).start()
+            self.addCleanup(server.server_close)
+            self.addCleanup(server.shutdown)
+
+        self.events = self.root / 'restarted'
+        self.events.touch()
+        # Expose only existing containers from the correct Compose project and host.
+        binary = self.root / 'docker'
+        binary.write_text('''#!/bin/bash
+set -eu
+case "$1" in
+    compose)
+        if [[ -e "$ROOT/invalid-env" ]]; then cat "$ROOT/invalid-env" >&2; exit 1; fi
+        [[ "$2" = --project-name && "$4 $5" = "ps -q" && "$#" = 6 ]]
+        case "$3:$6" in
+            cellestial:bff) [[ "$PWD" = "$ROOT/gateway" ]] ;;
+            cellestial-services:identity|cellestial-services:workspace|cellestial-services:onlineconf)
+                [[ "$PWD" = "$ROOT/backend/microservices" ]] ;;
+            *) exit 1 ;;
+        esac
+        echo "container-$6" ;;
+    inspect)
+        [[ "$2" = --format ]]
+        case "$3" in
+            '{{.State.StartedAt}}') cat "$ROOT/loaded/${4#container-}.started" ;;
+            '{{.State.Health.Status}}')
+                [[ "$4" = container-bff ]]
+                if [[ -e "$ROOT/unhealthy" ]]; then echo unhealthy; else echo healthy; fi ;;
+            *) exit 1 ;;
+        esac ;;
+    restart)
+        [[ "$#" = 2 && "$2" = container-* ]]
+        service=${2#container-}
+        echo "$service" >> "$ROOT/restarted"
+        date -u -Ins > "$ROOT/loaded/$service.started"
+        if [[ ! -e "$ROOT/freeze-$service" ]]; then
+            if [[ "$service" = bff ]]; then
+                install -m 0600 "$ROOT/gateway/mtls/client.crt" "$ROOT/loaded/bff.crt"
+            else
+                install -m 0600 "$ROOT/backend/microservices/tls/$service/$service."{crt,key} "$ROOT/loaded/"
+            fi
+        fi ;;
+    *) exit 1 ;;
+esac
+''')
+        binary.chmod(0o700)
+        for name in ('bff', *self.services):
+            (self.loaded / f'{name}.started').write_text('2000-01-01T00:00:00.000000000Z')
+        self.environment.update(PATH=str(self.root) + os.pathsep + self.environment['PATH'], ROOT=str(self.root))
+        self.inventory = self.root / 'inventory.yml'
+        self.inventory.write_text(yaml.safe_dump({'all': {'children': {
+            host: {'hosts': {host + '-test': {'ansible_connection': 'local',
+                                              'ansible_host': '127.0.0.1' if host == 'backend' else '127.0.0.2',
+                                              'app_mtls_name': name, 'app_compose_dir': str(self.root / host)}}}
+            for host, name in [('gateway', 'client'), ('backend', 'server')]
+        }}}))
+
+    def daily(self, *, failure=None, **extra):
+        defaults = yaml.safe_load((ANSIBLE / 'roles/microservices/defaults/main.yml').read_text())
+        variables = {
+            'ansible_python_interpreter': sys.executable, 'ansible_become': False,
+            'bff_mtls_ca_cert': self.ca[0].read_text(), 'bff_mtls_ca_key': self.ca[1].read_text(),
+            'app_backend_address': "{{ hostvars[groups['backend'][0]].ansible_host }}",
+            'app_bff_uid': os.getuid(), 'bff_api_key': self.test_key,
+            'microservices_ports': self.ports, 'microservices_tls': {
+                k: dict(v, owner=os.getuid(), group=os.getgid()) for k, v in defaults['microservices_tls'].items()
+            }, **extra,
+        }
+        vars_file = self.root / 'vars.json'
+        vars_file.write_text(json.dumps(variables))
+        self.events.write_text('')
+        self.requests.clear()
+        result = subprocess.run(['ansible-playbook', '-i', str(self.inventory), 'renew-mtls.yml',
+                                 '-e', '@' + str(vars_file)], env=self.environment, cwd=ANSIBLE,
+                                capture_output=True, text=True, timeout=180)
+        output = result.stdout + result.stderr
+        self.assertFalse(self.test_key in output, 'The daily play printed the fixture API key')
+        self.assertFalse(self.ca[1].read_text().splitlines()[1] in output, 'The daily play printed the fixture CA key')
+        self.assertEqual(result.returncode == 0, failure is None, output)
+        if failure:
+            self.assertIn(failure, output[output.index("[ERROR]"):])
+        return self.events.read_text().splitlines()
+
+    def test_compose_error_cannot_leak_environment_values(self):
+        (self.root / 'invalid-env').write_text('Invalid .env entry ' + self.test_key)
+        self.assertEqual(self.daily(failure='Daily mTLS failed for bff'), [])
+
+    def test_unhealthy_bff_after_restart_fails_the_run(self):
+        (self.root / 'unhealthy').touch()
+        self.assertEqual(self.daily(failure='unhealthy'), ['bff'])
+        self.assertEqual(self.requests, [])
+
+    def test_an_api_outage_does_not_block_other_certificate_owners(self):
+        self.keyed_status.update(identity=502, workspace=503)
+        restarted = self.daily(failure='Daily mTLS failed for identity')
+        self.assertEqual(restarted, ['bff', *self.services])
+        self.assertEqual([name for name, _ in self.requests],
+                         ['identity', 'identity', 'workspace', 'workspace', 'onlineconf', 'onlineconf'])
+
+    def test_daily_lifecycle_and_interrupted_replacement(self):
+        self.assertEqual(self.daily(), ['bff', *self.services])
+        self.assertEqual(self.requests, [(service, path) for service, path in zip(
+            self.services, ('/api/v1/users/me', '/api/v1/notebooks', '/admin/access')) for _ in range(2)])
+        self.assertEqual(sorted(p.name for p in (self.projects / 'tls').iterdir()), sorted(self.services))
+        self.assertFalse((self.root / 'backend/mtls').exists())
+
+        current = {p.name: p.read_bytes() for p in self.loaded.glob('*.crt')}
+        self.assertEqual(self.daily(), [])
+        self.assertEqual(self.daily(app_mtls_force=True), ['bff', *self.services])
+        for name, original in current.items():
+            self.assertNotEqual((self.loaded / name).read_bytes(), original)
+
+        workspace = self.projects / 'tls/workspace/workspace.crt'
+        workspace.unlink()
+        restarted = self.daily()
+        self.assertEqual(restarted, ['workspace'])
+        # A previous run stopped after changing CA/key. Disk certs are still valid.
+        for service, path in [('workspace', workspace.with_name('ca.crt')),
+                              ('bff', self.gateway / 'mtls/client.key')]:
+            if service == 'bff':
+                (self.loaded / 'bff.crt').write_bytes(current['bff.crt'])
+                # Issuance installs a prepared key by rename, preserving its earlier mtime.
+                prepared = path.with_suffix('.key.new')
+                shutil.copy2(path, prepared)
+                prepared.replace(path)
+            else:
+                path.touch()
+            self.assertEqual(self.daily(), [service])
+        self.assertEqual((self.loaded / 'bff.crt').read_bytes(), (self.gateway / 'mtls/client.crt').read_bytes())
+        restarted = self.daily()
+        self.assertEqual(restarted, [])
+
+        # Serve a previously issued, valid leaf despite more recent process start.
+        for ext in ('crt', 'key'):
+            shutil.copyfile(self.loaded / ('workspace.' + ext), self.root / ('old.' + ext))
+        workspace.unlink()
+        self.assertEqual(self.daily(), ['workspace'])
+        for ext in ('crt', 'key'):
+            shutil.copyfile(self.root / ('old.' + ext), self.loaded / ('workspace.' + ext))
+        (self.root / 'freeze-workspace').touch()
+        self.assertEqual(self.daily(failure='Certificate check failed for workspace (fingerprint).'), ['workspace'])
+        (self.root / 'freeze-workspace').unlink()
+        self.assertEqual(self.daily(), ['workspace'])
+        self.assertEqual(self.daily(failure='-checkend', app_mtls_alert_days=31), [])
+        workspace.unlink()
+        self.assertEqual(self.daily(failure='Certificate check failed for workspace (expiry).',
+                                    app_mtls_cert_days=3, app_mtls_renew_days=2), ['workspace'])
 
 
 if __name__ == '__main__':

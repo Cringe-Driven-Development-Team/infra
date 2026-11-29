@@ -1,9 +1,4 @@
 ---
-# Обновление сертификатов mTLS BFF → Go (infra#160): .github/workflows/mtls.yml раз в сутки и вручную.
-# Перевыпускает сертификат, если он истекает раньше app_mtls_renew_days, не от текущего CA или
-# app_mtls_force=true; пересоздаёт прокси/BFF с новыми файлами. Затем проверяет канал gateway → Go и
-# падает, если клиентский сертификат BFF или выданный прокси истекает раньше app_mtls_alert_days.
-# Образы и .env не меняются. Порядок аварийной замены — RUNBOOK.md, «mTLS BFF → Go».
 - name: Validate the mTLS inventory
   hosts: localhost
   connection: local
@@ -17,49 +12,47 @@
           - groups.get('backend', []) | length == 1
         fail_msg: An inventory with one gateway and one backend VPS is required.
 
-- name: Renew the mTLS certificates
-  hosts: backend:gateway
-  become: true
-  gather_facts: false
-  vars_files:
-    - roles/app/defaults/main.yml
-  tasks:
-    - name: Issue or renew the certificate of this host
-      ansible.builtin.include_tasks: roles/app/tasks/mtls-cert.yml
-  handlers:
-    - name: Load the application handlers
-      ansible.builtin.import_tasks: roles/app/handlers/main.yml
-
-- name: Check the mTLS channel and expiry
+- name: Renew and verify the private BFF channels
   hosts: backend
   become: true
   gather_facts: false
   vars_files:
     - roles/app/defaults/main.yml
+    - roles/microservices/defaults/main.yml
+  vars:
+    bff_mtls_gateway: "{{ groups['gateway'][0] }}"
+    bff_mtls_gateway_project: "{{ hostvars[bff_mtls_gateway].app_compose_dir }}"
+    bff_mtls_gateway_dir: "{{ hostvars[bff_mtls_gateway].app_mtls_dir | default(bff_mtls_gateway_project ~ '/mtls') }}"
   tasks:
     - name: Remember the private backend address before delegation
       ansible.builtin.set_fact:
-        backend_probe_address: "{{ app_backend_address }}"
+        bff_mtls_backend_address: "{{ app_backend_address }}"
 
-    - name: Check the Go API from the gateway
-      ansible.builtin.import_tasks: roles/app/tasks/probe-backend.yml
+    - name: Renew each certificate and check the running owner
+      ansible.builtin.include_tasks: roles/microservices/tasks/renew-bff-channel.yml
+      vars:
+        bff_mtls_client: "{{ service == 'bff' }}"
+        bff_mtls_owner_host: "{{ bff_mtls_gateway if bff_mtls_client else inventory_hostname }}"
+        bff_mtls_project_dir: "{{ bff_mtls_gateway_project if bff_mtls_client else microservices_root }}"
+        bff_mtls_dir: "{{ bff_mtls_gateway_dir if bff_mtls_client else microservices_root ~ '/tls/' ~ service }}"
+        bff_mtls_name: "{{ 'client' if bff_mtls_client else service }}"
+      loop: [bff, identity, workspace, onlineconf]
+      loop_control:
+        loop_var: service
 
-    - name: The BFF client certificate outlives the alert threshold
-      ansible.builtin.command:
-        cmd: openssl x509 -in {{ app_mtls_dir }}/client.crt -noout -enddate -checkend {{ app_mtls_alert_days | int * 86400 }}
-      delegate_to: "{{ groups['gateway'][0] }}"
-      changed_when: false
+    - name: Report the first failed certificate owner
+      when: bff_mtls_first_failure is defined
+      block:
+        - name: Restore the safe context of the first failure
+          ansible.builtin.set_fact:
+            bff_mtls_failure: "{{ bff_mtls_first_failure }}"
 
-    # Прокси мог не перечитать файлы: проверяется сертификат, который он реально выдаёт
-    - name: The API proxy serves a certificate that outlives the alert threshold
-      ansible.builtin.shell:
-        cmd: >-
-          set -o pipefail;
-          openssl s_client -connect {{ backend_probe_address }}:8443 -verify_return_error
-          -CAfile {{ app_mtls_dir }}/ca.crt -cert {{ app_mtls_dir }}/client.crt -key {{ app_mtls_dir }}/client.key
-          </dev/null 2>/dev/null
-          | openssl x509 -noout -enddate -checkend {{ app_mtls_alert_days | int * 86400 }}
-        executable: /bin/bash
-      delegate_to: "{{ groups['gateway'][0] }}"
-      register: app_mtls_served
-      changed_when: false
+        - name: Fail the daily renewal when a service check failed
+          ansible.builtin.fail:
+            msg: "Daily mTLS failed for {{ bff_mtls_failure.owner }}: {{ bff_mtls_failure }}"
+
+  handlers:
+    # Shared issuance notifies this handler. Daily application also recovers interrupted runs.
+    - name: Apply new mTLS files
+      ansible.builtin.debug:
+        msg: Daily renewal has checked the running certificate owner.
