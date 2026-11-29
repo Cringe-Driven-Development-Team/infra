@@ -327,6 +327,55 @@ CDN-ресурс и свои домены CDN и бакета создаёт Pul
 
 ## CI/CD инфраструктуры
 
+### Проверки PR без секретов
+
+Отдельный `.github/workflows/infra-pr-tests.yml` создаёт статус **`Infra PR tests`** на каждом PR,
+включая fork и изменения только документации. Он не использует environments, production-секреты,
+SSH, Docker daemon или выкладку; checkout не сохраняет credentials. Настройка обязательности
+статуса в правилах `main` — отдельный шаг после проверки реального Actions run и появления workflow
+на `main`, а не свойство этого YAML.
+
+Всегда выполняются driver-only `PreflightTests` и `Readiness` из `test_microservices_deploy`,
+а также тесты селектора. Для остальных проверок реестр `scripts/select_infra_pr_tests.py`
+сопоставляет входы с группами `microservices`, `app`, `probes`, `mtls`, `hooks`, `backup`,
+`githubbot`, `auxiliary`. Берётся полный `base...head` diff PR: удаления и обе стороны rename
+учитываются, совпавшие группы объединяются. Общие fixtures выбирают всех потребителей;
+изменения селектора, нового workflow и общих зависимостей выбирают все группы.
+Автор нового теста, шаблона, playbook или helper обязан обновить реестр и
+`scripts/test_select_infra_pr_tests.py`, включая транзитивные зависимости setup.
+
+Ansible и коллекции устанавливаются только при непустом выборе, из существующих
+`deploy-requirements.txt` и `requirements.yml`. Compose CLI нужен для `microservices`, `app`,
+`hooks`, `githubbot` (только config, без daemon), OpenSSL — для `mtls`, `probes`, `auxiliary`,
+restic — для `backup`. `auxiliary` требует Linux и passwordless sudo для локальных root-owned
+fixtures. Backup действительно восстанавливает SQLite; mTLS выпускает и проверяет сертификаты.
+Opt-in проверки локальных образов не входят в обязательный набор. Ошибка diff, driver,
+селектора, выбранного теста или отсутствие нужного инструмента завершает job с ошибкой.
+
+Локально из корня репозитория (Bash; для интеграций сначала установите указанные зависимости):
+
+```bash
+python3 -m unittest discover -s scripts -p test_select_infra_pr_tests.py -v
+(cd ansible/tests && python3 -m unittest -v \
+  test_microservices_deploy.PreflightTests test_microservices_deploy.Readiness)
+
+# BASE_SHA и HEAD_SHA — SHA base/head PR; история должна содержать их merge-base.
+set -euo pipefail
+selection=$(mktemp -d)
+git diff --no-renames --name-only -z "$BASE_SHA...$HEAD_SHA" > "$selection/paths"
+python3 scripts/select_infra_pr_tests.py < "$selection/paths" > "$selection/groups"
+if test -s "$selection/groups"; then
+  mapfile -t groups < "$selection/groups"
+  python3 scripts/select_infra_pr_tests.py --targets "${groups[@]}" > "$selection/targets"
+  mapfile -t targets < "$selection/targets"
+  test "${#targets[@]}" -gt 0
+  (cd ansible/tests && COMPOSE_CLI='docker compose' python3 -m unittest -v "${targets[@]}")
+fi
+rm -r "$selection"
+```
+
+### Preview и выкладка
+
 Workflow `.github/workflows/infra.yml` запускается на изменения в `pulumi/`, `ansible/` и в нём самом:
 
 | Событие | Что делает |

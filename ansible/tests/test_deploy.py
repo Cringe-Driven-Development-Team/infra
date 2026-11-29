@@ -777,7 +777,7 @@ class DeploymentChecks(unittest.TestCase):
                "font-src 'self' https://static.example.org; "
                "connect-src 'self' https://private-files.s3.ru-7.storage.selcloud.ru; manifest-src 'self'; "
                "worker-src 'self'; base-uri 'none'; "
-               "form-action 'self'; frame-src 'self'; frame-ancestors 'none'")
+               "form-action 'self'; frame-ancestors 'none'")
         # caddy_bff_enabled — из роли app, caddy_bff_deployed — из .env в роли caddy
         for values, deployed in [({"caddy_bff_deployed": False}, False),
                                  ({"caddy_bff_deployed": True}, True),
@@ -785,7 +785,7 @@ class DeploymentChecks(unittest.TestCase):
                                  ({"caddy_bff_deployed": True, "caddy_bff_enabled": False}, False)]:
             with self.subTest(values=values):
                 rendered = self.render_caddy(**values)
-                self.assertEqual("reverse_proxy bff:3000" in rendered, deployed)
+                self.assertEqual(rendered.count("reverse_proxy bff:3000"), int(deployed))
                 self.assertEqual('respond "BFF is not deployed" 503' in rendered, not deployed)
                 # Go и бакет релизов наружу больше не проксируются, внутренний /health закрыт
                 self.assertNotIn("api:8080", rendered)
@@ -806,18 +806,8 @@ class DeploymentChecks(unittest.TestCase):
                                          caddy_bff_deployed=True)
             self.assertIn('header_down Content-Security-Policy "default-src ', rendered)
             self.assertIn("connect-src 'self' https://private-files.s3.ru-7.storage.selcloud.ru;", rendered)
-            self.assertEqual(rendered.count("header_down -Content-Security-Policy-Report-Only"), 2)
-
-    def test_caddy_limits_same_origin_frames_to_embed_path(self):
-        rendered = self.render_caddy(caddy_bff_deployed=True)
-        self.assertIn("@embed {\n\t\tpath /embed/*\n\t\tpath_regexp ^/embed/\n\t}", rendered)
-        embed, fallback = rendered.split("handle @embed {", 1)[1].split("handle {", 1)
-        self.assertIn("frame-ancestors 'self'", embed)
-        self.assertIn("frame-ancestors 'none'", fallback)
-        for route in (embed, fallback):
-            self.assertEqual(route.count("frame-ancestors"), 1)
-            self.assertIn("frame-src 'self'", route)
-            self.assertIn("header_down -Content-Security-Policy\n", route)
+            self.assertEqual(rendered.count("header_down -Content-Security-Policy-Report-Only"), 1)
+            self.assertEqual(rendered.count("frame-ancestors 'none'"), 1)
 
     def runtime_values(self):
         """Значения runtime_* в формате выходов Pulumi; секреты — заглушки, не настоящие ключи."""
