@@ -203,6 +203,7 @@ class DailyRenewal(LocalCA):
                 fixture.requests.append((self.server.service, self.path))
                 status = fixture.keyed_status.get(self.server.service, 401)
                 self.send_response(status if self.headers.get('X-BFF-Key') == fixture.test_key else 403)
+                self.send_header('Content-Length', '0')
                 self.end_headers()
 
         # The test servers present exactly what their container loaded at its last restart.
