@@ -32,7 +32,7 @@
           set -o pipefail
           printf 'GET %s HTTP/1.1\r\nHost: %s:%s\r\nConnection: close\r\n\r\n' \
             {{ microservices_https_path | quote }} {{ microservices_https_host | quote }} {{ microservices_https_port | quote }} |
-          timeout 10 openssl s_client -quiet -ign_eof -verify_return_error \
+          timeout 10 openssl s_client -quiet -brief -ign_eof -verify_return_error \
             -connect {{ (app_backend_address ~ ':' ~ microservices_https_port) | quote }} \
             -servername {{ microservices_https_host | quote }} -verify_hostname {{ microservices_https_host | quote }} \
             -CAfile {{ (app_mtls_dir ~ '/ca.crt') | quote }} -no-CApath -no-CAstore |
@@ -61,7 +61,10 @@
         {{ {'passed': true} }}
       {%- elif 100 <= microservices_https_anonymous.stdout | int <= 599 -%}
         {{ {'passed': false, 'category': 'client_certificate_accepted', 'status': microservices_https_anonymous.stdout | int} }}
-      {%- elif microservices_https_anonymous.rc == 1 and 'SSL alert number 116' in microservices_https_anonymous.stderr -%}
+      {%- elif microservices_https_anonymous.rc == 1
+          and 'SSL alert number 116' in microservices_https_anonymous.stderr
+          and 'Verification: OK' in microservices_https_anonymous.stderr_lines
+          and microservices_https_anonymous.stderr_lines | select('match', '^Peer certificate: .+') | list -%}
         {{ {'passed': true} }}
       {%- else -%}
         {{ {'passed': false, 'category': 'check_error'} }}

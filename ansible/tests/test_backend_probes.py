@@ -296,6 +296,19 @@ class BackendProbes(unittest.TestCase):
         self.assertEqual(self.private_api_codes, [403, 401])
         self.assertEqual(len(self.private_api_names), 3)
 
+    def test_private_api_requires_verified_peer_for_tls_alert(self):
+        fake_openssl = self.root / 'openssl'
+        fake_openssl.write_text('#!/bin/sh\nprintf "%s\\n" "$TEST_OPENSSL_DIAGNOSTIC" >&2\nexit 1\n')
+        fake_openssl.chmod(0o700)
+        self.environment['PATH'] = str(self.root) + os.pathsep + self.environment['PATH']
+        for diagnostic in ('Verification: OK',
+                           'Peer certificate: CN = fixture\nVerification error: hostname mismatch'):
+            with self.subTest(diagnostic=diagnostic):
+                type(self).private_api_codes = []
+                self.environment['TEST_OPENSSL_DIAGNOSTIC'] = diagnostic + '\nSSL alert number 116'
+                self.check_private_api({'passed': False, 'category': 'check_error'})
+                self.assertEqual(self.private_api_codes, [403, 401])
+
     def test_private_api_reports_an_unreachable_port(self):
         with socket.socket() as unbound:
             unbound.bind(('127.0.0.1', 0))
