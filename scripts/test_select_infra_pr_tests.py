@@ -46,7 +46,12 @@ class SelectionTests(unittest.TestCase):
 
     def test_specific_playbook_template_and_helper_inputs(self):
         for path, expected in [
-            ('ansible/roles/microservices/tasks/https.yml', {'microservices', 'probes'}),
+            ('ansible/roles/microservices/tasks/https.yml', {'microservices', 'probes', 'mtls'}),
+            ('ansible/roles/microservices/tasks/cert.yml', {'microservices', 'mtls'}),
+            ('ansible/roles/microservices/tasks/renew-bff-channel.yml', {'microservices', 'mtls'}),
+            ('ansible/roles/microservices/defaults/main.yml', {'microservices', 'mtls'}),
+            ('.github/workflows/mtls.yml', {'mtls'}),
+            ('scripts/ansible-ci-secrets.sh', {'mtls'}),
             ('ansible/roles/microservices/tasks/main.yml', {'microservices', 'probes'}),
             ('ansible/roles/microservices/templates/compose.yml.j2', {'microservices'}),
             ('ansible/tests/test_microservices_deploy.py', {'microservices'}),

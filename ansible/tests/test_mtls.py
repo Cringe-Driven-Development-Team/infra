@@ -15,6 +15,29 @@ import unittest
 import yaml
 
 ANSIBLE = Path(__file__).resolve().parents[1]
+MTLS_WORKFLOW = ANSIBLE.parent / '.github/workflows/mtls.yml'
+RUN_URL = 'https://github.com/test/infra/actions/runs/1234'
+TEST_SECRET = 'fake-private-daily-key'
+
+
+def capture_alert(root, *, failed_step):
+    steps = yaml.safe_load(MTLS_WORKFLOW.read_text())['jobs']['renew']['steps']
+    notify = next(step['run'] for step in steps if step.get('name') == 'Сигнал о сбое в Telegram')
+    curl = root / 'curl'
+    curl.write_text('#!/bin/bash\nprintf "%s\\0" "$@" > "$CAPTURE"\n')
+    curl.chmod(0o700)
+    capture = root / 'telegram-args'
+    capture.unlink(missing_ok=True)
+    result = subprocess.run(
+        ['bash', '-eo', 'pipefail', '-c', notify], capture_output=True, text=True, check=True, timeout=10,
+        env=dict(os.environ, PATH=str(root) + os.pathsep + os.environ['PATH'], CAPTURE=str(capture),
+                 TOKEN='test-token', CHAT='-123', TOPIC='456', RUN_URL=RUN_URL,
+                 RUNNER_TEMP=str(root), FAILED_STEP=failed_step),
+    )
+    if not capture.exists():
+        raise AssertionError('Telegram curl did not run: ' + result.stderr)
+    return next(arg.removeprefix('text=') for arg in capture.read_text().split('\0')
+                if arg.startswith('text='))
 
 
 def openssl(*args, check=True):
@@ -156,10 +179,11 @@ class MtlsCertificates(LocalCA):
 
 class DailyRenewal(LocalCA):
     services = ('identity', 'workspace', 'onlineconf')
-    test_key = 'fake-private-daily-key'
+    test_key = TEST_SECRET
 
     def setUp(self):
         super().setUp()
+        self.result_path = self.root / 'mtls-failure.json'
         self.gateway = self.root / 'gateway'
         self.projects = self.root / 'backend/microservices'
         self.loaded = self.root / 'loaded'
@@ -268,6 +292,7 @@ esac
             'bff_mtls_ca_cert': self.ca[0].read_text(), 'bff_mtls_ca_key': self.ca[1].read_text(),
             'app_backend_address': "{{ hostvars[groups['backend'][0]].ansible_host }}",
             'app_bff_uid': os.getuid(), 'bff_api_key': self.test_key,
+            'bff_mtls_failure_path': str(self.result_path),
             'microservices_ports': self.ports, 'microservices_tls': {
                 k: dict(v, owner=os.getuid(), group=os.getgid()) for k, v in defaults['microservices_tls'].items()
             }, **extra,
@@ -275,6 +300,7 @@ esac
         vars_file = self.root / 'vars.json'
         vars_file.write_text(json.dumps(variables))
         self.events.write_text('')
+        self.result_path.unlink(missing_ok=True)
         self.requests.clear()
         self.authenticated_connections.clear()
         result = subprocess.run(['ansible-playbook', '-i', str(self.inventory), 'renew-mtls.yml',
@@ -286,7 +312,29 @@ esac
         self.assertEqual(result.returncode == 0, failure is None, output)
         if failure:
             self.assertIn(failure, output[output.index("[ERROR]"):])
+        else:
+            self.assertFalse(self.result_path.exists())
         return self.events.read_text().splitlines()
+
+    def test_workspace_502_alert_names_the_service_and_http_status(self):
+        self.keyed_status['workspace'] = 502
+        self.daily(failure='Daily mTLS failed for workspace')
+        message = capture_alert(self.root, failed_step='renew')
+        self.assertIn('Workspace', message)
+        self.assertIn('неожиданный ответ API, HTTP 502', message)
+        self.assertIn(RUN_URL, message)
+        self.assertNotIn(self.test_key, message)
+        self.assertEqual(json.loads(self.result_path.read_text()), {
+            'owner': 'workspace', 'stage': 'api', 'category': 'http_status', 'status': 502,
+        })
+
+    def test_bff_expiry_alert_names_the_shared_client(self):
+        self.daily(failure='Daily mTLS failed for bff', app_mtls_alert_days=31)
+        message = capture_alert(self.root, failed_step='renew')
+        self.assertIn('BFF — сертификат не доживает до порога тревоги', message)
+        self.assertIn(RUN_URL, message)
+        self.assertNotIn(self.test_key, message)
+        self.assertEqual(json.loads(self.result_path.read_text()), {'owner': 'bff', 'stage': 'expiry'})
 
     def test_compose_error_cannot_leak_environment_values(self):
         (self.root / 'invalid-env').write_text('Invalid .env entry ' + self.test_key)
@@ -376,6 +424,48 @@ esac
         workspace.unlink()
         self.assertEqual(self.daily(failure='Certificate check failed for workspace (expiry).',
                                     app_mtls_cert_days=3, app_mtls_renew_days=2), ['workspace'])
+
+
+class MtlsAlerts(unittest.TestCase):
+    def test_runner_preparation_failure_alert_names_the_step_without_ansible_result(self):
+        with tempfile.TemporaryDirectory() as directory:
+            message = capture_alert(Path(directory), failed_step='install')
+        self.assertIn('подготовка runner', message)
+        self.assertIn('установка Ansible', message)
+        self.assertIn(RUN_URL, message)
+        self.assertNotIn(TEST_SECRET, message)
+
+    def test_missing_or_untrusted_ansible_result_uses_a_safe_fallback(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            path = root / 'mtls-failure.json'
+            cases = {
+                'missing': None,
+                'invalid JSON': TEST_SECRET,
+                'not an object': '[]',
+                'unknown owner': json.dumps({'owner': TEST_SECRET, 'stage': 'api'}),
+                'unknown stage': json.dumps({'owner': 'workspace', 'stage': [TEST_SECRET]}),
+            }
+            for case, payload in cases.items():
+                with self.subTest(case=case):
+                    if payload is not None:
+                        path.write_text(payload)
+                    message = capture_alert(root, failed_step='renew')
+                    self.assertIn('сбой renew-mtls.yml', message)
+                    self.assertIn(RUN_URL, message)
+                    self.assertNotIn(TEST_SECRET, message)
+
+    def test_alert_discards_untrusted_fields_and_nonnumeric_http_status(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            path = root / 'mtls-failure.json'
+            path.write_text(json.dumps({'owner': 'workspace', 'stage': 'api', 'category': 'http_status',
+                                        'status': TEST_SECRET, 'diagnostic': TEST_SECRET}))
+            message = capture_alert(root, failed_step='renew')
+        self.assertIn('Workspace', message)
+        self.assertIn('неожиданный ответ API', message)
+        self.assertNotIn('HTTP', message)
+        self.assertNotIn(TEST_SECRET, message)
 
 
 if __name__ == '__main__':

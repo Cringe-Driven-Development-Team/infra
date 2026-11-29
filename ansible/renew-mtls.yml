@@ -24,32 +24,52 @@
     bff_mtls_gateway_project: "{{ hostvars[bff_mtls_gateway].app_compose_dir }}"
     bff_mtls_gateway_dir: "{{ hostvars[bff_mtls_gateway].app_mtls_dir | default(bff_mtls_gateway_project ~ '/mtls') }}"
   tasks:
-    - name: Remember the private backend address before delegation
-      ansible.builtin.set_fact:
-        bff_mtls_backend_address: "{{ app_backend_address }}"
-
-    - name: Renew each certificate and check the running owner
-      ansible.builtin.include_tasks: roles/microservices/tasks/renew-bff-channel.yml
-      vars:
-        bff_mtls_client: "{{ service == 'bff' }}"
-        bff_mtls_owner_host: "{{ bff_mtls_gateway if bff_mtls_client else inventory_hostname }}"
-        bff_mtls_project_dir: "{{ bff_mtls_gateway_project if bff_mtls_client else microservices_root }}"
-        bff_mtls_dir: "{{ bff_mtls_gateway_dir if bff_mtls_client else microservices_root ~ '/tls/' ~ service }}"
-        bff_mtls_name: "{{ 'client' if bff_mtls_client else service }}"
-      loop: [bff, identity, workspace, onlineconf]
-      loop_control:
-        loop_var: service
-
-    - name: Report the first failed certificate owner
-      when: bff_mtls_first_failure is defined
+    - name: Run daily renewal and report safe failure details
       block:
-        - name: Restore the safe context of the first failure
+        - name: Remember the private backend address before delegation
           ansible.builtin.set_fact:
-            bff_mtls_failure: "{{ bff_mtls_first_failure }}"
+            bff_mtls_backend_address: "{{ app_backend_address }}"
 
-        - name: Fail the daily renewal when a service check failed
+        - name: Renew each certificate and check the running owner
+          ansible.builtin.include_tasks: roles/microservices/tasks/renew-bff-channel.yml
+          vars:
+            bff_mtls_client: "{{ service == 'bff' }}"
+            bff_mtls_owner_host: "{{ bff_mtls_gateway if bff_mtls_client else inventory_hostname }}"
+            bff_mtls_project_dir: "{{ bff_mtls_gateway_project if bff_mtls_client else microservices_root }}"
+            bff_mtls_dir: "{{ bff_mtls_gateway_dir if bff_mtls_client else microservices_root ~ '/tls/' ~ service }}"
+            bff_mtls_name: "{{ 'client' if bff_mtls_client else service }}"
+          loop: [bff, identity, workspace, onlineconf]
+          loop_control:
+            loop_var: service
+
+        - name: Report the first failed certificate owner
+          when: bff_mtls_first_failure is defined
+          block:
+            - name: Restore the safe context of the first failure
+              ansible.builtin.set_fact:
+                bff_mtls_failure: "{{ bff_mtls_first_failure }}"
+
+            - name: Fail the daily renewal when a service check failed
+              ansible.builtin.fail:
+                msg: "Daily mTLS failed for {{ bff_mtls_failure.owner }}: {{ bff_mtls_failure }}"
+
+      rescue:
+        - name: Save the certificate failure context on the controller
+          ansible.builtin.copy:
+            dest: "{{ bff_mtls_failure_path }}"
+            content: >-
+              {{ bff_mtls_failure | dict2items | selectattr('key', 'in',
+                 ['owner', 'stage', 'category', 'status']) | items2dict | to_json }}
+            mode: "0600"
+          delegate_to: localhost
+          become: false
+          when:
+            - bff_mtls_failure_path is defined
+            - bff_mtls_failure is defined
+
+        - name: Keep the renewal run failed after recording the context
           ansible.builtin.fail:
-            msg: "Daily mTLS failed for {{ bff_mtls_failure.owner }}: {{ bff_mtls_failure }}"
+            msg: The daily mTLS renewal failed.
 
   handlers:
     # Shared issuance notifies this handler. Daily application also recovers interrupted runs.

@@ -11,15 +11,15 @@ on:
   workflow_dispatch:
     inputs:
       force:
-        description: Перевыпустить оба сертификата с новыми ключами
+        description: Перевыпустить клиентский сертификат BFF и три серверных сертификата с новыми ключами
         type: boolean
         default: false
       short_lived:
-        description: 'Проверка: выпустить сертификаты на 3 дня (перевыпуск ≤ 2, тревога ≤ 1); следующий плановый запуск вернёт 30 дней'
+        description: 'Проверка: выпустить четыре сертификата на 3 дня (перевыпуск < 2, тревога < 1); следующий обычный запуск вернёт 30 дней'
         type: boolean
         default: false
       simulate_failure:
-        description: 'Проверка сигнала: порог тревоги 31 день — проверка срока 30-дневного сертификата валит запуск'
+        description: 'Проверка сигнала: порог тревоги 31 день — проверка срока клиентского сертификата BFF завершится ошибкой'
         type: boolean
         default: false
 
@@ -47,21 +47,26 @@ jobs:
         shell: bash
     steps:
       - uses: actions/checkout@v7
+        id: checkout
         with:
           persist-credentials: false
       - uses: actions/setup-python@v7
+        id: python
         with:
           python-version: '3.13'
       - name: Ansible
+        id: install
         working-directory: ansible
         run: python -m pip install -r deploy-requirements.txt
       - name: Секреты в файлы
+        id: secrets
         env:
           DEPLOY_SSH_KEY: ${{ secrets.INFRA_DEPLOY_SSH_KEY }}
           SSH_KNOWN_HOSTS: ${{ secrets.SSH_KNOWN_HOSTS }}
           ANSIBLE_VAULT_PASSWORD: ${{ secrets.ANSIBLE_VAULT_PASSWORD }}
         run: bash scripts/ansible-ci-secrets.sh cellestial.ru
       - name: renew-mtls.yml
+        id: renew
         working-directory: ansible
         env:
           FORCE: ${{ inputs.force || false }}
@@ -75,10 +80,14 @@ jobs:
           if [[ "$SIMULATE_FAILURE" == true ]]; then
             args+=(-e app_mtls_alert_days=31)
           fi
+          failure_path="$RUNNER_TEMP/mtls-failure.json"
+          rm -f "$failure_path"
           ansible-playbook -i inventory/ci.yml renew-mtls.yml "${args[@]}" \
+            -e "bff_mtls_failure_path=$failure_path" \
             -e "deploy_key_path=$INFRA_DEPLOY_KEY" -e "jump_known_hosts=$RUNNER_TEMP/infra/known_hosts" \
             --ssh-common-args="$INFRA_SSH_ARGS"
       - name: Удалить секреты
+        id: cleanup
         if: always()
         run: rm -rf "$RUNNER_TEMP/infra"
       - name: Сигнал о сбое в Telegram
@@ -88,9 +97,66 @@ jobs:
           CHAT: ${{ vars.TELEGRAM_CHAT_ID }}
           TOPIC: ${{ vars.TELEGRAM_TOPIC_ID }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          FAILED_STEP: >-
+            ${{ steps.checkout.outcome == 'failure' && 'checkout' ||
+                steps.python.outcome == 'failure' && 'python' ||
+                steps.install.outcome == 'failure' && 'install' ||
+                steps.secrets.outcome == 'failure' && 'secrets' ||
+                steps.renew.outcome == 'failure' && 'renew' ||
+                steps.cleanup.outcome == 'failure' && 'cleanup' ||
+                'unknown' }}
         run: |
           [[ -n "$TOKEN" && -n "$CHAT" ]] || { echo '::error::Нет TELEGRAM_BOT_TOKEN или TELEGRAM_CHAT_ID'; exit 1; }
-          text=$(printf '🔴 Сбой обновления mTLS BFF → Go\nСертификат не обновлён или канал не прошёл проверку. Порядок — RUNBOOK.md, «mTLS BFF → Go».\n%s' "$RUN_URL")
+          text=$(/usr/bin/python3 - <<'PYTHON'
+          import json
+          import os
+          from pathlib import Path
+
+          step = os.environ["FAILED_STEP"]
+          reason = {
+              "checkout": "подготовка runner (checkout репозитория)",
+              "python": "подготовка runner (настройка Python)",
+              "install": "подготовка runner (установка Ansible)",
+              "secrets": "подготовка runner (подготовка файлов для SSH и Vault)",
+              "renew": "сбой renew-mtls.yml (подробности в журнале запуска)",
+              "cleanup": "удаление временных файлов runner",
+          }.get(step, "сбой workflow")
+
+          if step == "renew":
+              try:
+                  details = json.loads((Path(os.environ["RUNNER_TEMP"]) / "mtls-failure.json").read_text())
+              except (OSError, ValueError):
+                  details = {}
+              if isinstance(details, dict):
+                  owner = {"bff": "BFF", "identity": "Identity", "workspace": "Workspace",
+                           "onlineconf": "OnlineConf"}.get(str(details.get("owner")))
+                  stage = details.get("stage")
+                  cause = {
+                      "issuance": "ошибка выпуска сертификата",
+                      "apply": "ошибка применения сертификата или проверки контейнера",
+                      "tls": "ошибка проверки TLS",
+                      "fingerprint": "отпечаток выданного сертификата отличается от установленного",
+                      "expiry": "сертификат не доживает до порога тревоги",
+                      "api": "ошибка проверки API",
+                  }.get(str(stage))
+                  if owner and cause:
+                      if stage == "api":
+                          category = details.get("category")
+                          cause = {
+                              "http_status": "неожиданный ответ API",
+                              "client_certificate_accepted": "API ответил без клиентского сертификата",
+                              "check_error": "ошибка проверки API",
+                          }.get(str(category), cause)
+                          status = details.get("status")
+                          if category in ("http_status", "client_certificate_accepted") and type(status) is int and 100 <= status <= 599:
+                              cause += f", HTTP {status}"
+                      reason = f"{owner} — {cause}"
+
+          print("🔴 Сбой обновления mTLS BFF → Go")
+          print(reason + ". Порядок — RUNBOOK.md, «mTLS BFF → Go».")
+          print(os.environ["RUN_URL"])
+          PYTHON
+          )
           curl -fsS -o /dev/null -X POST "https://api.telegram.org/bot$TOKEN/sendMessage" \
             --data-urlencode "chat_id=$CHAT" ${TOPIC:+--data-urlencode "message_thread_id=$TOPIC"} \
             --data-urlencode "text=$text"

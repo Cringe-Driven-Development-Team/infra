@@ -89,7 +89,7 @@ ansible-playbook verify.yml      # проверки из DoD (см. ниже)
 
 `bff_mtls_ca_cert` и `bff_mtls_ca_key` — CA канала BFF → Go (`vault_bff_mtls_*`, infra#160), отдельный
 от runtime. Ключ CA нужен только controller (runner или машина оператора) для подписи сертификатов; на
-VPS и в контейнеры он не попадает. Выпуск CA, сроки и замена — RUNBOOK, «mTLS BFF → Go».
+VPS и в контейнеры он не попадает. Выпуск CA, сроки и замена описаны в [RUNBOOK](../RUNBOOK.md#mtls-bff--go-infra160).
 
 `session_key` — ключ AES-256-GCM сессии BFF (`SESSION_KEY`): base64 ровно 32 байт
 (`openssl rand -base64 32`). Он один для выпуска и отката: смена ключа сбрасывает все сессии.
@@ -222,7 +222,9 @@ mv ~/.config/cdd-vault-pass.new ~/.config/cdd-vault-pass
 
 Плейбуки: `site.yml` и `verify.yml` обслуживают gateway и приватную VPS2;
 `deploy-backend.yml` выкатывает Go API только на `backend` (на gateway — только сертификат BFF для проверок),
-`deploy-bff.yml` — BFF только на `gateway`. `renew-mtls.yml` обновляет сертификаты mTLS BFF → Go,
+`deploy-bff.yml` — BFF только на `gateway`. `renew-mtls.yml` обновляет сертификаты BFF, Identity,
+Workspace и OnlineConf и проверяет три HTTPS API с gateway. Порядок запуска и разбор ошибок
+описаны в [RUNBOOK](../RUNBOOK.md#mtls-bff--go-infra160).
 `local-mtls.yml` выпускает клиентский сертификат локальному BFF. `auxiliary.yml` обслуживает вспомогательную VPS (группа `auxiliary`,
 RUNBOOK, «Вспомогательная VPS»).
 
@@ -231,7 +233,7 @@ RUNBOOK, «Вспомогательная VPS»).
 На каждом хосте свой проект Compose в `/opt/cellestial` и своя сеть `app`:
 на gateway — Caddy и BFF, на VPS2 — Go API, его mTLS-прокси `api-proxy`, Postgres и Redis. Caddy обращается
 к BFF по имени сервиса (`reverse_proxy bff:3000`), BFF — по mTLS к приватному адресу VPS2
-(`https://<private-IP-VPS2>:8443/api/v1`, раздел «mTLS BFF → Go»). Базы, Go и BFF не публикуют порты;
+(`https://<private-IP-VPS2>:8443/api/v1`). Базы, Go и BFF не публикуют порты;
 `api-proxy` публикует 8443 только на приватном адресе VPS2 с доступом с gateway.
 Смена Caddyfile применяется `caddy reload` внутри контейнера, без рестарта.
 
@@ -482,7 +484,7 @@ ansible-playbook -i inventory/ci.yml deploy-bff.yml \
   retention фронта). Откат BFF не откатывает Go и БД.
 - `SESSION_KEY` — из Vault и одинаков у выпуска и отката: действительные cookie сессии остаются
   читаемыми. `GO_API_URL` — `app_bff_go_api_url` (`roles/app/defaults/main.yml`,
-  `https://<private-IP-VPS2>:8443/api/v1`); адрес берётся из inventory. Файлы mTLS — раздел «mTLS BFF → Go».
+  `https://<private-IP-VPS2>:8443/api/v1`); адрес берётся из inventory. Файлы клиентского mTLS описаны в [RUNBOOK](../RUNBOOK.md#mtls-bff--go-infra160).
 - `site.yml` образ BFF не меняет: `compose.yml` и `.env` после первой выкатки ведёт только роль `app`.
 
 ## Приватная VPS2: Go API, Postgres, Redis (infra#59)
@@ -530,7 +532,7 @@ ansible-playbook -i inventory/ci.yml local-mtls.yml
 ```
 
 Повторный запуск перевыпускает сертификат, которому осталось меньше 10 дней. После замены CA
-(RUNBOOK, «mTLS BFF → Go») локальный сертификат перестаёт приниматься — выпустите его заново. Файлы — только
+([RUNBOOK](../RUNBOOK.md#аварийная-замена)) локальный сертификат перестаёт приниматься — выпустите его заново. Файлы — только
 локально: не в Git, примерах и отчётах.
 
 Туннель в отдельном терминале:
