@@ -56,9 +56,17 @@
         cmd: |
           set -euo pipefail
           cd {{ bff_mtls_gateway_dir | quote }}
-          peer=$(timeout 10 openssl s_client -connect {{ (bff_mtls_backend_address ~ ':' ~ microservices_ports[service].http) | quote }} \
+          deadline=$((SECONDS + {{ bff_mtls_leaf_wait_seconds | default(0) | int }}))
+          probe_timeout=10
+          until peer=$(timeout "$probe_timeout" openssl s_client -connect {{ (bff_mtls_backend_address ~ ':' ~ microservices_ports[service].http) | quote }} \
             -servername {{ microservices_tls[service].san | quote }} -verify_hostname {{ microservices_tls[service].san | quote }} \
-            -verify_return_error -CAfile ca.crt -no-CApath -no-CAstore -cert client.crt -key client.key </dev/null 2>/dev/null)
+            -verify_return_error -CAfile ca.crt -no-CApath -no-CAstore -cert client.crt -key client.key </dev/null 2>/dev/null); do
+            (( SECONDS + 2 < deadline )) || exit 1
+            sleep 2
+            remaining=$((deadline - SECONDS))
+            (( remaining > 0 )) || exit 1
+            probe_timeout=$((remaining < 10 ? remaining : 10))
+          done
           openssl x509 -sha256 -fingerprint -noout <<< "$peer"
           openssl x509 -noout -checkend {{ app_mtls_alert_days | int * 86400 }} <<< "$peer" >/dev/null || exit 42
         executable: /bin/bash
@@ -132,11 +140,11 @@
         - name: Wait for the restarted process to present a verified leaf
           ansible.builtin.shell: *read_served_leaf
           delegate_to: "{{ bff_mtls_gateway }}"
+          vars:
+            # Match the startup window used by the deployment probe (files/probe.py).
+            bff_mtls_leaf_wait_seconds: 90
           register: bff_mtls_after
           changed_when: false
-          until: bff_mtls_after.rc in [0, 42]
-          retries: 5
-          delay: 2
           failed_when: bff_mtls_after.rc not in [0, 42]
           when: bff_mtls_restart is changed
 

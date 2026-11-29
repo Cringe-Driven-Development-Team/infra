@@ -231,10 +231,11 @@ RUNBOOK, «Вспомогательная VPS»).
 ## Проект Compose
 
 На каждом хосте свой проект Compose в `/opt/cellestial` и своя сеть `app`:
-на gateway — Caddy и BFF, на VPS2 — Go API, его mTLS-прокси `api-proxy`, Postgres и Redis. Caddy обращается
-к BFF по имени сервиса (`reverse_proxy bff:3000`), BFF — по mTLS к приватному адресу VPS2
-(`https://<private-IP-VPS2>:8443/api/v1`). Базы, Go и BFF не публикуют порты;
-`api-proxy` публикует 8443 только на приватном адресе VPS2 с доступом с gateway.
+на gateway — Caddy и BFF, на VPS2 — Postgres и Redis. Caddy обращается к BFF по имени сервиса
+(`reverse_proxy bff:3000`). На VPS2 также работает проект `cellestial-services` в
+`/opt/cellestial/microservices`. BFF обращается по mTLS к Identity (`identity.internal.cellestial.ru:8444`),
+Workspace (`workspace.internal.cellestial.ru:8445`) и OnlineConf (`onlineconf.internal.cellestial.ru:8446`).
+До перехода на микросервисы BFF обращался к Go API через `api-proxy` на 8443.
 Смена Caddyfile применяется `caddy reload` внутри контейнера, без рестарта.
 
 ## Порты контейнеров и ufw
@@ -243,10 +244,9 @@ Docker публикует порты контейнеров (`-p 8080:80`) св�
 `nat`/`DOCKER`, которые обрабатываются **до** ufw: опубликованный порт откроется наружу,
 даже при `deny incoming`. Правила на стенде:
 
-- **Postgres, Redis, Go API и BFF не публикуют порты**. mTLS-прокси Go публикует
-  `<private-IP-VPS2>:8443:8443`; security group и ufw разрешают доступ только с gateway.
-  Loopback хоста VPS2 не заменяет этот приватный адрес. Проверка loopback внутри контейнера
-  остаётся частью его healthcheck;
+- **Postgres, Redis и BFF не публикуют порты**. HTTPS-порты 8444–8446 микросервисов опубликованы
+  на приватном адресе VPS2 с доступом с gateway. Служебные gRPC и admin-порты публикуются
+  на loopback VPS2;
 - наружу смотрит **только Caddy** (80/443) и ssh (22); floating IP — 1:1 DNAT на адрес
   сервера, поэтому любой `-p 0.0.0.0:X` открыт в интернет мимо ufw;
 - если нужен фильтр-страховка — править цепочку `DOCKER-USER` (ufw её не трогает). Правило

@@ -3,6 +3,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
 from pathlib import Path
+import shlex
 import shutil
 import socket
 import ssl
@@ -352,6 +353,28 @@ esac
         self.assertEqual([name for name, _ in self.requests],
                          ['identity', 'identity', 'workspace', 'workspace', 'onlineconf', 'onlineconf'])
 
+    def test_restarted_service_recovers_after_six_refused_tls_connections(self):
+        with socket.socket() as unavailable:
+            unavailable.bind(('127.0.0.1', 0))
+            binary = self.root / 'openssl'
+            binary.write_text(f'''#!/bin/bash
+set -eu
+if [[ "$1 ${{2:-}} ${{3:-}}" = "s_client -connect 127.0.0.1:{self.ports['workspace']['http']}" ]]; then
+    exec 9>> "$ROOT/workspace-refusals"
+    if [[ $(wc -l < "$ROOT/workspace-refusals") -lt 6 ]]; then
+        printf '\\n' >&9
+        shift 3
+        set -- s_client -connect 127.0.0.1:{unavailable.getsockname()[1]} "$@"
+    fi
+fi
+exec {shlex.quote(shutil.which('openssl'))} "$@"
+''')
+            binary.chmod(0o700)
+            self.assertEqual(self.daily(), ['bff', *self.services])
+
+        self.assertEqual((self.root / 'workspace-refusals').read_text().count('\n'), 6)
+        self.assertEqual([name for name, _ in self.requests].count('workspace'), 2)
+
     def test_untrusted_served_leaf_is_repaired_but_a_missing_peer_is_not_restarted(self):
         self.assertEqual(self.daily(), ['bff', *self.services])
         with socket.socket() as unused_port:
@@ -370,7 +393,7 @@ esac
                 '-out', str(self.loaded / 'workspace.crt'))
         (self.root / 'freeze-workspace').touch()
         failure = "Daily mTLS failed for workspace: {'owner': 'workspace', 'stage': 'tls'}"
-        self.assertEqual(self.daily(failure=failure), ['workspace'])
+        self.assertEqual(self.daily(failure=failure, bff_mtls_leaf_wait_seconds=4), ['workspace'])
         self.assertNotIn('workspace', self.authenticated_connections)
         (self.root / 'freeze-workspace').unlink()
         self.assertEqual(self.daily(), ['workspace'])
