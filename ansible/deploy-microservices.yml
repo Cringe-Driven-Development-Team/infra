@@ -54,6 +54,11 @@
   hosts: backend
   become: true
   gather_facts: false
+  vars:
+    microservices_runtime_monitoring_scraper_ip: >-
+      {{ monitoring_private_ip | default(
+         (lookup('ansible.builtin.file', playbook_dir ~ '/../pulumi/Pulumi.prod.yaml')
+          | from_yaml).config['infra:monitoringPrivateIp'] | default('')) }}
   vars_files:
     - roles/app/defaults/main.yml
   roles:
