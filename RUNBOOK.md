@@ -1684,7 +1684,7 @@ mTLS и обязательный вход в Grafana с HSTS.
    пул пополнился новой VPS. Повторяйте, пока в пуле не останется машин,
    подготовленных до выкладки. На вновь подготовленной машине проверьте
    `sudo nft list table inet cellestial`, `sudo ss -lntp` и
-   `sudo systemctl is-active node_exporter cellestial-agent`. Firewall
+   `sudo systemctl is-active --quiet node_exporter && sudo systemctl is-active --quiet cellestial-agent`. Firewall
    должен разрешать TCP 9100 и 9443 с приватного IPv4 VPS4, а метрики
    должны слушать на приватном IPv4 runtime-VPS.
 3. На VPS4 проверьте `/metrics` агента по HTTPS с серверным именем
