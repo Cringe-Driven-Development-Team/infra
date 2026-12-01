@@ -36,6 +36,22 @@ describe("initProjectS3", () => {
       expect(await initProjectS3(http, creds, "p1", "ru-7")).toBe(status);
     });
   }
+  test("повторная инициализация допускает HTTP 400 с кодом account_initialized", async () => {
+    const { http } = fakeHttp({
+      status: 400, body: '{"code":"account_initialized","message":"account is already initialized"}',
+    });
+    expect(await initProjectS3(http, creds, "p1", "ru-7")).toBe(400);
+  });
+  for (const [status, body] of [
+    [400, '{"code":"other_error","message":"account is already initialized"}'],
+    [403, '{"code":"account_initialized"}'],
+    [400, 'null'],
+  ] as const) {
+    test(`не пропускает HTTP ${status} с телом ${body}`, async () => {
+      const { http } = fakeHttp({ status, body });
+      await expect(initProjectS3(http, creds, "p1", "ru-7")).rejects.toThrow(`ответила ${status}: ${body}`);
+    });
+  }
   for (const status of [400, 403, 500]) {
     test(`ошибка на ${status} с кодом и телом`, async () => {
       const { http } = fakeHttp({ status, body: "bad things" });
