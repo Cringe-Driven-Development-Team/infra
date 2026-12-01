@@ -110,7 +110,9 @@ export function createFoundation(c: InfraConfig): Foundation {
     // Инициализация S3 — от того же пользователя, что и провайдер selectel (selectel.env)
     const creds = { ...c.selectelCreds, domain: c.domainName };
     const initStatus = await initProjectS3(curl, creds, projectId, c.s3.pool);
-    pulumi.log.info(`S3 в проекте проинициализирован (HTTP ${initStatus})`);
+    pulumi.log.info(initStatus === 400
+      ? "S3 в проекте уже инициализирован (account_initialized)"
+      : `S3 в проекте проинициализирован (HTTP ${initStatus})`);
     // Выданный через IAM ключ S3-шлюз признаёт не сразу: до этого CreateBucket
     // отвечает 403 InvalidAccessKeyId. Ждём, пока ключ начнёт работать.
     const attempts = await waitForS3Key(curl, {

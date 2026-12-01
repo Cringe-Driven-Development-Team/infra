@@ -134,13 +134,22 @@ export async function createS3Key(
 }
 
 // Инициализация S3 в проекте: пока её нет, S3 не знает проект и отвечает InvalidAccessKeyId на
-// любой его ключ. Повторный вызов на инициализированном проекте отвечает 200 — операция идемпотентна.
+// любой его ключ. Selectel может вернуть account_initialized при повторном вызове.
 export async function initProjectS3(http: Http, creds: Credentials, projectId: string, pool: string): Promise<number> {
   const token = await projectToken(http, creds, projectId);
   const url = `https://api.${pool}.storage.selcloud.ru/v2/hello/init`;
   const res = await http(["-X", "POST", "-H", "Accept: application/json", "-K", "-", url], `header = "X-Auth-Token: ${token}"\n`);
   if (res.status >= 200 && res.status < 300) {
     return res.status;
+  }
+  if (res.status === 400) {
+    try {
+      if (JSON.parse(res.body)?.code === "account_initialized") {
+        return res.status;
+      }
+    } catch {
+      // Ответ без JSON обрабатывается как обычная ошибка API.
+    }
   }
   throw new Error(`Инициализация S3 (${url}) ответила ${res.status || "без ответа"}: ${res.body.slice(0, 300)}`);
 }
