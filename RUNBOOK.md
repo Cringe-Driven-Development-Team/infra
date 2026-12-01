@@ -1665,9 +1665,35 @@ firewall. Продолжает использоваться опубликова
 закрытие удалённого scrape для остальных источников, изоляцию kernel,
 mTLS и обязательный вход в Grafana с HSTS.
 
-Для runtime-подготовки передайте `runtime_monitoring` по штатному
-секретному каналу Ansible. Поля `scraper_ip`, `server_cert`,
-`server_key` и `client_ca` задают IPv4 VPS4, серверную пару данной
-машины и выделенный CA Prometheus. Приватный ключ не включается в
-образ. Подключение выдачи этих параметров к автоматическому
-provisioning Environments требуется подтвердить при интеграции.
+### Проверка мониторинга runtime-VPS после выкладки Environments
+
+После мержа запустите [backend CD](https://github.com/Cringe-Driven-Development-Team/backend/actions/workflows/cd.yml)
+с `services=environments` и совместимым опубликованным выпуском. Штатный
+плейбук читает `infra:monitoringPrivateIp` из `pulumi/Pulumi.prod.yaml`,
+выставляет `RUNTIME_MONITORING_SCRAPER_IP` и задаёт
+`RUNTIME_MONITORING_CLIENT_CA_FILE` в контейнере. Environments передаёт
+адрес VPS4, выделенный публичный CA и серверную пару конкретной VPS
+в `runtime_monitoring` при подготовке. Клиентский ключ Prometheus остаётся
+на VPS4.
+
+1. На VPS2 проверьте, что запущенный Environments получил ожидаемый
+   `RUNTIME_MONITORING_SCRAPER_IP` и может прочитать файл
+   `RUNTIME_MONITORING_CLIENT_CA_FILE` внутри контейнера.
+2. Запишите server ID свободных машин тёплого пула перед проверкой. Займите
+   старую свободную машину тестовым окружением и штатно завершите его, чтобы
+   пул пополнился новой VPS. Повторяйте, пока в пуле не останется машин,
+   подготовленных до выкладки. На вновь подготовленной машине проверьте
+   `sudo nft list table inet cellestial`, `sudo ss -lntp` и
+   `sudo systemctl is-active --quiet node_exporter && sudo systemctl is-active --quiet cellestial-agent`. Firewall
+   должен разрешать TCP 9100 и 9443 с приватного IPv4 VPS4, а метрики
+   должны слушать на приватном IPv4 runtime-VPS.
+3. На VPS4 проверьте `/metrics` агента по HTTPS с серверным именем
+   `runtime-metrics.internal.cellestial.ru` и CA из конфигурации Prometheus.
+   С клиентским сертификатом Prometheus запрос возвращает метрики,
+   без него TLS-соединение отклоняется.
+4. В Prometheus выполните `up{job=~"runtime-node_exporter|runtime-runtime-agent"}`.
+   Для server ID новой VPS и каждой оставшейся свободной VPS обе цели
+   должны вернуть `1`. Запустите kernel в тестовом окружении и проверьте
+   CPU и память этой VPS на дашборде Cellestial. Приложите ссылку на CD,
+   время проверки и результаты запросов в
+   [INFRA-229](https://github.com/Cringe-Driven-Development-Team/infra/issues/229).
