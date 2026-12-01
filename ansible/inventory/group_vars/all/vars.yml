@@ -29,6 +29,10 @@ docker_users:
 app_backend_address: "{{ hostvars[groups['backend'][0]]['ansible_host'] if groups.get('backend') else '' }}"
 # Приватный адрес gateway (выход Pulumi gatewayPrivateIp): только с него VPS2 пускает SSH и Go API
 app_gateway_address: 192.168.199.225
+# Штатные выкладки infra, BFF и backend используют один адрес сборщика из Pulumi.
+monitoring_private_ip: >-
+  {{ (lookup('ansible.builtin.file', playbook_dir ~ '/../pulumi/Pulumi.prod.yaml')
+      | from_yaml).config.get('infra:monitoringPrivateIp', '') }}
 # Одинаковый путь проекта Docker Compose на gateway и VPS2; на каждом хосте только его сервисы.
 app_compose_dir: /opt/cellestial
 

@@ -1625,6 +1625,15 @@ ansible-playbook monitoring.yml -e @/tmp/cellestial-monitoring-vars.json
 Прокси микросервисов использует `microservices_metrics_scraper_address`,
 равный приватному адресу VPS4.
 
+Штатные плейбуки читают адрес VPS4 из `infra:monitoringPrivateIp` в
+`pulumi/Pulumi.prod.yaml`. После применения инфраструктуры повторите штатные
+выкладки BFF и backend с действующими релизами. BFF публикует порт Caddy 9180
+в Compose, backend включает прокси метрик на 9101. На VPS4 проверьте
+`up{job=~"gateway-caddy|identity|workspace|environments|onlineconf"}`.
+Все пять целей должны вернуть `1`. Вызовите прикладной HTTP-маршрут и проверьте
+прирост счётчика сервиса и маршрута на дашборде. Ссылки на выкладки и результаты
+запишите в [INFRA-212](https://github.com/Cringe-Driven-Development-Team/infra/issues/212).
+
 Перед выкладкой подготовьте в Ansible Vault
 `vault_monitoring_grafana_admin`, `vault_monitoring_openstack`,
 `vault_monitoring_prometheus_cert` и `vault_monitoring_prometheus_key`.
