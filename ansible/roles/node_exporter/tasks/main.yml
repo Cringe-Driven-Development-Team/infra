@@ -39,13 +39,13 @@
   notify: Перезапустить экспортёр метрик хоста
 
 - name: Разрешить сбор метрик с VPS4
-  when: node_exporter_bind_ip != "127.0.0.1"
   community.general.ufw:
     rule: allow
-    proto: tcp
-    port: "9100"
-    src: "{{ monitoring_private_ip }}/32"
-    comment: Prometheus VPS4
+    proto: "{{ item.proto }}"
+    port: "{{ item.port }}"
+    src: "{{ item.src }}"
+    comment: "{{ item.name }}"
+  loop: "{{ monitoring_node_exporter_firewall_rules }}"
 
 - name: Включить и запустить экспортёр
   ansible.builtin.systemd_service:
