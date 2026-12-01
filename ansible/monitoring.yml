@@ -30,7 +30,5 @@
 - name: Установить экспортёр на VPS2
   hosts: backend
   become: true
-  vars:
-    node_exporter_bind_ip: "{{ app_backend_address }}"
   roles:
     - node_exporter

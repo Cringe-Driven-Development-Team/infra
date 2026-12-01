@@ -1,8 +1,10 @@
-# Единственная VPS: публичный IP, открыты наружу 22/80/443 (DoD)
-firewall_rules:
-  - { name: SSH, port: "22", proto: tcp }
-  - { name: HTTP, port: "80", proto: tcp }
-  - { name: HTTPS, port: "443", proto: tcp }
+# Публичная VPS: SSH и HTTP(S) снаружи, метрики только с VPS4.
+firewall_rules: >-
+  {{ [
+    {'name': 'SSH', 'port': '22', 'proto': 'tcp'},
+    {'name': 'HTTP', 'port': '80', 'proto': 'tcp'},
+    {'name': 'HTTPS', 'port': '443', 'proto': 'tcp'}
+  ] + monitoring_node_exporter_firewall_rules }}
 
 # Gateway — jump-хост Ansible к приватной VPS2 (infra#59) и SSH-туннель локального BFF к mTLS-прокси её
 # Go API (infra#155, infra#160), когда VPS2 есть в inventory. Других назначений пересылки нет
