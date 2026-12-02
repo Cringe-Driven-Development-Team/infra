@@ -1,0 +1,17 @@
+# Managed by Ansible. Ручной запуск: systemctl start cellestial-monitoring
+[Unit]
+Description=Cellestial monitoring stack
+After=docker.service
+Requires=docker.service
+PartOf=docker.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+WorkingDirectory={{ monitoring_compose_dir }}
+# Docker не возвращает контейнер с network_mode: host после выключения ВМ.
+ExecStart=/usr/bin/docker compose up -d --no-recreate
+TimeoutStartSec=120
+
+[Install]
+WantedBy=multi-user.target

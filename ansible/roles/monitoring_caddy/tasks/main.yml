@@ -46,3 +46,18 @@
   until: monitoring_prometheus_ready.status == 200
   retries: 12
   delay: 5
+
+- name: Установить сервис стека мониторинга
+  ansible.builtin.template:
+    src: cellestial-monitoring.service.j2
+    dest: /etc/systemd/system/cellestial-monitoring.service
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Включить сервис стека мониторинга
+  ansible.builtin.systemd_service:
+    name: cellestial-monitoring.service
+    daemon_reload: true
+    enabled: true
+    state: started
