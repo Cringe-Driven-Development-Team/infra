@@ -12,6 +12,14 @@ services:
         format: raw
     volumes:
       - ./tls/{{ service }}:/run/secrets/service:ro
+{% if service in ['identity', 'workspace'] %}
+      - type: bind
+        source: ./jwt/{{ service }}
+        target: /run/secrets/jwt
+        read_only: true
+        bind:
+          create_host_path: false
+{% endif %}
 {% if service == 'environments' %}
       - {{ microservices_runtime_secrets_dir }}:/run/secrets/runtime:ro
       - {{ microservices_runtime_dir }}:/app/deploy/runtime:ro

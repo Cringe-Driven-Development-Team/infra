@@ -240,6 +240,53 @@ class TemplateTests(TestCase):
             self.assertNotIn('/run/secrets/runtime', {v['target'] for v in services[name]['volumes']})
         self.assertIn('/run/secrets/runtime', {v['target'] for v in services['environments']['volumes']})
 
+    def test_access_token_configuration(self):
+        from jinja2 import Environment, StrictUndefined
+        import yaml
+
+        role = driver.parents[1]
+        defaults = yaml.safe_load((role.parent / 'app/defaults/main.yml').read_text())
+        self.assertEqual(defaults['app_access_token_ttl'], '5m')
+        jinja = Environment(undefined=StrictUndefined)
+        jinja.filters['to_json'] = json.dumps
+        compose = jinja.from_string((role / 'templates/compose.yml.j2').read_text())
+        defaults.update(yaml.safe_load((role / 'defaults/main.yml').read_text()))
+        defaults.update(
+            microservices_desired={name: version(name) for name in defaults['microservices_order']},
+            app_backend_address='192.168.199.10', microservices_metrics_scraper_address='',
+            microservices_runtime_secrets_dir='/srv/runtime-secrets', microservices_runtime_dir='/srv/runtime',
+        )
+        services = yaml.safe_load(compose.render(defaults))['services']
+        for name, service in services.items():
+            mounts = [v for v in service['volumes'] if isinstance(v, dict) and v.get('target') == '/run/secrets/jwt']
+            expected = [{'type': 'bind', 'source': f'./jwt/{name}', 'target': '/run/secrets/jwt',
+                         'read_only': True, 'bind': {'create_host_path': False}}]
+            self.assertEqual(mounts, expected if name in ('identity', 'workspace') else [])
+
+        jinja.filters['bool'] = bool
+        jinja.filters['combine'] = lambda base, extra: dict(base, **extra)
+        env = jinja.from_string((role / 'templates/service.env.j2').read_text())
+        defaults['microservices_desired']['environments'].update(kernel_ref='fixture', agent_version='fixture')
+        values = dict(
+            microservices_desired=defaults['microservices_desired'],
+            vault_microservices_postgres={name: {'app': 'fixture'} for name in services},
+            microservices_storage={'database': 'test', 'redis_db': 0},
+            microservices_initial_deployment=False, bff_api_key='fixture', jwt_secret='legacy',
+            totp_encryption_key='fixture', app_refresh_token_ttl='720h', redis_password='fixture',
+            microservices_aws={}, vault_workspace_cursor_key='fixture', vault_onlineconf_workspace_key='fixture',
+            microservices_runtime_env={}, microservices_runtime_monitoring_scraper_ip='',
+        )
+        for name in services:
+            rendered = dict(line.split('=', 1) for line in env.render(
+                values, service=name, app_access_token_ttl='7m').splitlines() if '=' in line)
+            self.assertEqual(rendered.get('ACCESS_TOKEN_PRIVATE_KEY_FILE'),
+                             '/run/secrets/jwt/access-private.pem' if name == 'identity' else None)
+            self.assertEqual(rendered.get('ACCESS_TOKEN_PUBLIC_KEY_FILE'),
+                             '/run/secrets/jwt/access-public.pem' if name in ('identity', 'workspace') else None)
+            if name == 'identity':
+                self.assertEqual(rendered['ACCESS_TOKEN_TTL'], '7m')
+                self.assertEqual(rendered['JWT_SECRET'], 'legacy')
+
     def test_prometheus_inventory_contains_private_paths_and_can_be_disabled(self):
         from jinja2 import Environment, StrictUndefined
 

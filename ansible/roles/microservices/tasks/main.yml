@@ -175,6 +175,12 @@
     group: root
     mode: "0644"
 
+- name: Prepare JWT files for selected services
+  ansible.builtin.include_tasks: jwt.yml
+  loop: "{{ microservices_selected_services | intersect(['identity', 'workspace']) | sort }}"
+  loop_control:
+    loop_var: jwt_service
+
 - name: Write selected service application environments
   ansible.builtin.template:
     src: service.env.j2
