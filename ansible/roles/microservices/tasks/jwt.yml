@@ -1,0 +1,36 @@
+---
+- name: Validate JWT key inputs for the selected service
+  ansible.builtin.assert:
+    that:
+      - vault_access_token_public_key_pem | default('') | trim is match('^-----BEGIN PUBLIC KEY-----')
+      - jwt_service != 'identity' or vault_access_token_private_key_pem | default('') | trim is match('^-----BEGIN PRIVATE KEY-----')
+  no_log: true
+
+- name: Create the service JWT directory
+  ansible.builtin.file:
+    path: "{{ microservices_root }}/jwt/{{ jwt_service }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Install the public JWT key
+  ansible.builtin.copy:
+    content: "{{ vault_access_token_public_key_pem | trim }}\n"
+    dest: "{{ microservices_root }}/jwt/{{ jwt_service }}/access-public.pem"
+    owner: root
+    group: root
+    mode: "0444"
+  no_log: true
+  diff: false
+
+- name: Install the private JWT key for Identity
+  when: jwt_service == 'identity'
+  ansible.builtin.copy:
+    content: "{{ vault_access_token_private_key_pem | trim }}\n"
+    dest: "{{ microservices_root }}/jwt/identity/access-private.pem"
+    owner: "10001"
+    group: root
+    mode: "0400"
+  no_log: true
+  diff: false

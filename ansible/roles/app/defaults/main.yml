@@ -41,7 +41,7 @@ app_redis_uid: 999
 app_redis_gid: 1000
 app_postgres_user: postgres
 app_postgres_database: app_db
-app_access_token_ttl: 15m
+app_access_token_ttl: 5m
 app_refresh_token_ttl: 720h
 app_wait_timeout: 180
 # Runtime-VPS (infra#89): uid пользователя app в образе Go API (build/main.Dockerfile backend) — он
