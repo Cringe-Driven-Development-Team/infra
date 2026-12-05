@@ -20,6 +20,12 @@ RELEASE = 'b' * 40
 ADMIN_HTML = ('<html><head><title>OnlineConf · Cellestial</title><meta name="release" content="' + RELEASE + '">'
               '<script type="module" crossorigin src="https://{cdn}/releases/' + RELEASE + '/assets/index-a.js"></script>'
               '<link rel="stylesheet" href="https://{cdn}/releases/' + RELEASE + '/assets/index-b.css"></head></html>')
+TEST_BFF_KEY = 'synthetic-key-for-private-api-tests'
+PRIVATE_API_PATHS = {
+    'identity': '/api/v1/users/me',
+    'workspace': '/api/v1/notebooks',
+    'onlineconf': '/admin/access',
+}
 VALID_LOGIN = {'error': {'code': 'BAD_REQUEST', 'message': 'Неверный логин или пароль', 'appCode': 'invalid_credentials'}}
 
 
@@ -63,7 +69,9 @@ class BackendProbes(unittest.TestCase):
                         '-keyout', str(cls.root / 'ca.key'), '-out', str(cls.mtls / 'ca.crt'), '-days', '1',
                         '-subj', '/CN=Test BFF-Go CA', '-addext', 'basicConstraints=critical,CA:TRUE,pathlen:0',
                         '-addext', 'keyUsage=critical,keyCertSign,cRLSign'], check=True, capture_output=True)
-        issue('server', '/CN=cellestial-go-api', ['subjectAltName=IP:127.0.0.1', 'extendedKeyUsage=serverAuth'])
+        names = ','.join(f'DNS:{service}.internal.cellestial.ru' for service in PRIVATE_API_PATHS)
+        issue('server', '/CN=cellestial-go-api',
+              [f'subjectAltName=IP:127.0.0.1,{names}', 'extendedKeyUsage=serverAuth'])
         issue('client', '/CN=cellestial-bff', ['extendedKeyUsage=clientAuth'])
         cls.requests = []
         cls.health = (200, {'status': 'alive'})
@@ -108,6 +116,10 @@ class BackendProbes(unittest.TestCase):
                         headers['Access-Control-Allow-Origin'] = cls.cors
                 elif self.path in ('/api/users/me', '/api/onlineconf/access'):
                     status, value = 401, {'error': {'code': 'UNAUTHORIZED', 'message': 'Нет сессии'}}
+                elif self.server is cls.http and self.path in PRIVATE_API_PATHS.values():
+                    status = cls.private_api_keyed_status if self.headers.get('X-BFF-Key') == TEST_BFF_KEY else 403
+                    cls.private_api_codes.append(status)
+                    value = {}
                 else:
                     status, value = cls.hidden
                 data = json.dumps(value).encode() if isinstance(value, dict) else str(value).encode()
@@ -118,7 +130,8 @@ class BackendProbes(unittest.TestCase):
                     self.send_header('Location', '/login')
                 for k, v in headers.items():
                     self.send_header(k, v)
-                self.send_header('Content-Length', str(len(data)))
+                truncated = cls.private_api_truncated and self.path in PRIVATE_API_PATHS.values()
+                self.send_header('Content-Length', str(len(data) + int(truncated)))
                 self.end_headers()
                 try:
                     self.wfile.write(data)
@@ -131,6 +144,13 @@ class BackendProbes(unittest.TestCase):
         mtls.load_cert_chain(cls.mtls / 'server.crt', cls.mtls / 'server.key')
         mtls.load_verify_locations(cls.mtls / 'ca.crt')
         mtls.verify_mode = ssl.CERT_REQUIRED
+        def private_api_sni(sock, name, context):
+            cls.private_api_names.append(name)
+            if cls.private_api_drop_anonymous and len(cls.private_api_names) == 3:
+                sock.shutdown(socket.SHUT_RDWR)
+
+        mtls.sni_callback = private_api_sni
+        cls.mtls_context = mtls
         cls.http.socket = mtls.wrap_socket(cls.http.socket, server_side=True)
         cls.https = ThreadingHTTPServer(('127.0.0.1', 0), Handler)
         context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
@@ -149,6 +169,11 @@ class BackendProbes(unittest.TestCase):
     def setUp(self):
         type(self).requests, type(self).sequence = [], []
         type(self).timeout_paths = set()
+        type(self).private_api_codes, type(self).private_api_names = [], []
+        type(self).private_api_keyed_status = 401
+        type(self).private_api_truncated = False
+        type(self).private_api_drop_anonymous = False
+        self.mtls_context.verify_mode = ssl.CERT_REQUIRED
         type(self).health = (200, {'status': 'alive'})
         type(self).login = (400, VALID_LOGIN)
         type(self).hidden = (404, 'not found')
@@ -193,6 +218,111 @@ class BackendProbes(unittest.TestCase):
             'module_defaults': {'ansible.builtin.uri': {'ca_path': str(self.cert)}}, 'tasks': tasks}]))
         return subprocess.run(['ansible-playbook', '-i', str(inventory), str(play)], env=self.environment,
                               cwd=ANSIBLE, capture_output=True, text=True, timeout=90)
+
+    def check_private_api(self, expected, *, service='identity', port=None, tls_dir=None,
+                          require_client_cert=True, deploy_smoke=None):
+        role_tasks = ANSIBLE / 'roles/microservices/tasks'
+        include = 'ansible.builtin.include_tasks'
+        variables = {
+            'app_backend_address': '127.0.0.1',
+            'app_mtls_dir': str(tls_dir or self.mtls),
+            'microservices_ports': {service: {'http': port or self.http.server_port}},
+            'bff_api_key': TEST_BFF_KEY,
+            'microservices_https_require_client_cert': require_client_cert,
+            'expected_https_result': expected,
+        }
+        assertions = ['(microservices_https_result | default({})) == expected_https_result']
+        if deploy_smoke is None:
+            task = {'name': 'Check private API', 'vars': {'service': service}}
+            assertions.append('microservices_facts is undefined')
+        else:
+            task = next(task for task in yaml.safe_load((role_tasks / 'main.yml').read_text())
+                        if task.get(include) == 'https.yml')
+            variables.update(
+                microservices_selected_services=[service],
+                microservices_facts={'checks': {service: {'ready': 'passed'}}},
+                expected_deployment_report={'checks': {service: {'ready': 'passed', 'smoke': deploy_smoke}}},
+            )
+            assertions.append('microservices_facts == expected_deployment_report')
+        task[include] = str(role_tasks / 'https.yml')
+        self.environment['ANSIBLE_VERBOSITY'] = '3'
+        result = self.run_tasks([task, {'ansible.builtin.assert': {'that': assertions}}], variables)
+        output = result.stdout + result.stderr
+        self.assertFalse(TEST_BFF_KEY in output, 'Ansible output exposed the fixture key')
+        self.assertEqual(result.returncode, 0, output)
+
+    def test_private_api_routes_require_key_without_a_session(self):
+        for service, path in PRIVATE_API_PATHS.items():
+            with self.subTest(service=service):
+                type(self).requests = []
+                type(self).private_api_codes, type(self).private_api_names = [], []
+                self.check_private_api({'passed': True}, service=service)
+                codes = self.private_api_codes
+                self.assertEqual(codes, [403, 401])
+                self.assertEqual(self.private_api_names, [f'{service}.internal.cellestial.ru'] * 3)
+                self.assertEqual([(route, method, body) for route, method, _, body in self.requests],
+                                 [(path, 'GET', b''), (path, 'GET', b'')])
+                request_headers = [{key.lower(): value for key, value in headers.items()}
+                                   for _, _, headers, _ in self.requests]
+                self.assertNotIn('x-bff-key', request_headers[0])
+                self.assertTrue(request_headers[1].get('x-bff-key') == TEST_BFF_KEY)
+                self.assertTrue(all('cookie' not in headers and 'authorization' not in headers
+                                    for headers in request_headers))
+
+    def test_private_api_reports_502_as_failed_deployment_smoke(self):
+        type(self).private_api_keyed_status = 502
+        self.check_private_api({'passed': False, 'category': 'http_status', 'status': 502},
+                               require_client_cert=False, deploy_smoke='failed')
+        self.assertEqual(self.private_api_codes, [403, 502])
+
+    def test_deploy_smoke_keeps_the_original_format(self):
+        self.check_private_api({'passed': True}, require_client_cert=False, deploy_smoke='passed')
+        self.assertEqual(self.private_api_codes, [403, 401])
+        self.assertEqual(len(self.private_api_names), 2)
+
+    def test_private_api_requires_complete_transfers(self):
+        type(self).private_api_truncated = True
+        self.check_private_api({'passed': False, 'category': 'check_error'})
+        self.assertEqual(self.private_api_codes, [403, 401])
+
+    def test_private_api_rejects_optional_client_certificate(self):
+        self.mtls_context.verify_mode = ssl.CERT_OPTIONAL
+        self.check_private_api({'passed': False, 'category': 'client_certificate_accepted', 'status': 403})
+        self.assertEqual(self.private_api_codes, [403, 401, 403])
+
+    def test_private_api_connection_drop_is_not_a_tls_rejection(self):
+        type(self).private_api_drop_anonymous = True
+        self.check_private_api({'passed': False, 'category': 'check_error'})
+        self.assertEqual(self.private_api_codes, [403, 401])
+        self.assertEqual(len(self.private_api_names), 3)
+
+    def test_private_api_requires_verified_peer_for_tls_alert(self):
+        fake_openssl = self.root / 'openssl'
+        fake_openssl.write_text('#!/bin/sh\nprintf "%s\\n" "$TEST_OPENSSL_DIAGNOSTIC" >&2\nexit 1\n')
+        fake_openssl.chmod(0o700)
+        self.environment['PATH'] = str(self.root) + os.pathsep + self.environment['PATH']
+        for diagnostic in ('Verification: OK',
+                           'Peer certificate: CN = fixture\nVerification error: hostname mismatch'):
+            with self.subTest(diagnostic=diagnostic):
+                type(self).private_api_codes = []
+                self.environment['TEST_OPENSSL_DIAGNOSTIC'] = diagnostic + '\nSSL alert number 116'
+                self.check_private_api({'passed': False, 'category': 'check_error'})
+                self.assertEqual(self.private_api_codes, [403, 401])
+
+    def test_private_api_reports_an_unreachable_port(self):
+        with socket.socket() as unbound:
+            unbound.bind(('127.0.0.1', 0))
+            self.check_private_api({'passed': False, 'category': 'check_error'}, port=unbound.getsockname()[1])
+        self.assertEqual(self.private_api_codes, [])
+
+    def test_private_api_reports_an_untrusted_server(self):
+        with tempfile.TemporaryDirectory(dir=self.root) as directory:
+            tls_dir = Path(directory)
+            shutil.copyfile(self.cert, tls_dir / 'ca.crt')
+            for filename in ('client.crt', 'client.key'):
+                shutil.copyfile(self.mtls / filename, tls_dir / filename)
+            self.check_private_api({'passed': False, 'category': 'check_error'}, tls_dir=tls_dir)
+        self.assertEqual(self.private_api_codes, [])
 
     def test_internal_probe_requires_alive_json(self):
         tasks = self.tasks('probe-backend.yml')

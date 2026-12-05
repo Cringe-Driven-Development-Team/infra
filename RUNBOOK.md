@@ -317,7 +317,7 @@ healthy у API и Postgres, сохранность данных после от�
 
 ## Выкатка BFF (infra#58)
 
-Схема: браузер → Caddy → BFF (`bff:3000`) → mTLS-прокси Go на VPS2 (`https://<VPS2>:8443`, раздел «mTLS BFF → Go») → Go (`api:8080`, только сеть `app`). Снаружи — HTML,
+Схема: браузер → Caddy → BFF (`bff:3000`) → mTLS-прокси Go на VPS2 (`https://<VPS2>:8443`) → Go (`api:8080`, только сеть `app`). Снаружи — HTML,
 HTTP API BFF (`/api/auth/*`, `/api/notebooks/*` и др., frontend#254) и публичные файлы через BFF; `/api/v1/*` и прочие `/api/*` — `404` от BFF (не HTML),
 `/health` — `404` от Caddy. Чанки JS и CSS — с CDN каталога своего релиза. До первой выкатки BFF
 домен отвечает `503 BFF is not deployed`. Подробно — [ansible/README.md](ansible/README.md#клиент-и-bff).
@@ -782,7 +782,7 @@ ansible-lint auxiliary.yml roles/hooks roles/restic_backup tasks/verify-hooks-sn
 ## Go и Postgres на VPS2 (infra#59)
 
 Раскладка закреплена: Caddy и BFF работают на gateway, Go API, PostgreSQL и Redis —
-на приватной VPS2. BFF обращается к Go по mTLS: `https://<backendPrivateIp>:8443/api/v1` (раздел «mTLS BFF → Go»).
+на приватной VPS2. BFF обращается к Go по mTLS: `https://<backendPrivateIp>:8443/api/v1`.
 У VPS2 нет публичного IP; security group и ufw пускают SSH и 8443 только с приватного
 адреса gateway. На gateway Go API и базы не запускаются.
 
@@ -856,65 +856,85 @@ backend#42. Выполнить тот же `deploy-backend.yml`, заменив 
 
 ## mTLS BFF → Go (infra#160)
 
-Схема: BFF на gateway → `https://<backendPrivateIp>:8443/api/v1` → `api-proxy` (nginx, Compose VPS2) →
-`api:8080` внутри сети `app`. Порт Go не публикуется; 8443 открыт только приватному адресу gateway
-(security group, ufw), на публичном домене Go нет. `X-BFF-Key` и Bearer проверяет Go, как раньше.
+Ежедневный `ansible/renew-mtls.yml` отправляет с gateway запросы без
+пользовательской сессии к трём HTTPS API на приватном адресе VPS2.
 
-| Что | Где | Срок |
-|---|---|---|
-| CA `Cellestial BFF-Go CA` (ECDSA P-256), отдельный от runtime | `vault_bff_mtls_ca_cert`, `vault_bff_mtls_ca_key`; ключ — только у controller при подписи | 5 лет, до 2031-11-26 |
-| серверный `cellestial-go-api`: serverAuth, IP SAN приватного адреса VPS2 | VPS2 `/opt/cellestial/mtls/{ca.crt,server.crt,server.key}`, root, 0400; монтируется read-only только в `api-proxy` | 30 дней |
-| клиентский `cellestial-bff`: clientAuth | gateway `/opt/cellestial/mtls/{ca.crt,client.crt,client.key}`, uid 1000 (`bun`), 0400; read-only только в `bff` (`GO_API_TLS_CA_FILE`, `GO_API_TLS_CERT_FILE`, `GO_API_TLS_KEY_FILE`) | 30 дней |
+| Сервис | GET |
+|---|---|
+| Identity | `https://identity.internal.cellestial.ru:8444/api/v1/users/me` |
+| Workspace | `https://workspace.internal.cellestial.ru:8445/api/v1/notebooks` |
+| OnlineConf | `https://onlineconf.internal.cellestial.ru:8446/admin/access` |
 
-Прокси принимает только цепочку до CA (глубина 1), действующий срок, назначение clientAuth и
-`CN=cellestial-bff`: сертификат другого сервиса от того же CA получает `403`, без сертификата, с чужим,
-просроченным или серверным — `400`. BFF проверяет серверный по CA, сроку и IP SAN (frontend#257).
+С клиентским сертификатом BFF ожидается `403` без `X-BFF-Key` и `401` с действующим
+`X-BFF-Key`. Без клиентского сертификата сервер должен отклонить TLS-соединение.
+Для каждого сервиса проверяются цепочка CA, DNS-имя и SHA-256-отпечаток
+предъявленного leaf относительно файла на VPS2.
 
-Выпуск — `roles/app/tasks/mtls-cert.yml`: ключ создаётся на хосте и его не покидает, CSR подписывает
-controller (runner или машина оператора) ключом CA из Vault во временном каталоге. Перевыпуск с новым
-ключом — если сертификата нет, он не от текущего CA, не того имени/назначения/адреса, истекает раньше
-порога или задан `app_mtls_force=true`. Изменённые файлы применяет пересоздание `api-proxy`/`bff`
-(сервисы читают их при старте). `deploy-backend.yml` выпускает оба сертификата, `deploy-bff.yml` — клиентский.
+| Сертификат | Файлы |
+|---|---|
+| CA `Cellestial BFF-Go CA` (ECDSA P-256, до 2031-11-26) | `vault_bff_mtls_ca_cert`, `vault_bff_mtls_ca_key` |
+| BFF, `clientAuth`, DNS SAN `bff.internal.cellestial.ru` | gateway, `/opt/cellestial/mtls/{ca.crt,client.crt,client.key}` |
+| Identity, Workspace и OnlineConf, DNS SAN имени сервиса | VPS2, `/opt/cellestial/microservices/tls/<service>/{ca.crt,<service>.crt,<service>.key}` |
 
-**Пороги.** Срок 30 дней (`app_mtls_cert_days`), перевыпуск при остатке < 10 дней (`app_mtls_renew_days`),
-тревога при остатке < 7 дней (`app_mtls_alert_days`).
+Выпуск использует `roles/app/tasks/mtls-cert.yml`. Приватный ключ создаётся на
+хосте владельца. Контроллер подписывает CSR ключом CA из Vault. Leaf действует
+30 дней (`app_mtls_cert_days`). Порог перевыпуска — остаток меньше 10 дней
+(`app_mtls_renew_days`). Тревога срабатывает при остатке меньше 7 дней
+(`app_mtls_alert_days`) у клиента BFF или у серверного leaf, предъявленного в TLS.
+Перевыпуск с новым ключом также происходит при отсутствии сертификата, смене
+CA, несоответствии имени или назначения либо при `app_mtls_force=true`.
 
-**Обновление и сигнал.** `.github/workflows/mtls.yml` раз в сутки (04:17 UTC) запускает
-`ansible/renew-mtls.yml`: перевыпуск по порогам, проверка канала с gateway (`200` с сертификатом BFF,
-отказ без него), срок файлов на обоих хостах и сертификата, который реально выдаёт прокси, — не меньше
-7 дней. Любой сбой валит запуск, и он пишет в Telegram-топик команды (`TELEGRAM_CHAT_ID`,
-`TELEGRAM_TOPIC_ID`, `TELEGRAM_BOT_TOKEN`). При постоянном сбое перевыпуска сигнал приходит каждый день,
-начиная за 10 дней до истечения.
+Обновлённые TLS-файлы подхватывает перезапуск соответствующего контейнера с тем же
+образом. Повторный запуск подхватывает замену, записанную до прерывания предыдущего
+запуска. Если файлы уже загружены и сертификаты актуальны, контейнеры продолжают работать.
 
-**Владелец процедуры** — исполнитель DevOps-направления (сейчас Денис Истратов, iRedTea); он разбирает
-сигналы из Telegram и выполняет замену.
+### Ежедневный запуск и разбор сбоя
 
-### Проверка
+Workflow `mtls.yml` стартует в 04:17 UTC и использует общую очередь
+`infra-production`. На сбой он отправляет в Telegram-топик команды
+(`TELEGRAM_CHAT_ID`, `TELEGRAM_TOPIC_ID`, `TELEGRAM_BOT_TOKEN`) владельца
+сертификата, причину и ссылку на запуск. Если Ansible не передал причину,
+сообщение указывает шаг workflow. Процедуру ведёт исполнитель DevOps-направления
+(сейчас Денис Истратов, iRedTea).
+
+- При HTTP `502` откройте запуск и проверьте состояние и логи указанного сервиса
+  в Compose-проекте `cellestial-services` на VPS2. После устранения причины
+  повторите штатный запуск и убедитесь, что маршрут снова даёт `403` и `401`.
+- При сбое применения или несовпадении отпечатка сравните SHA-256 предъявленного
+  leaf с установленным сертификатом, проверьте том TLS и время старта контейнера.
+  Повторите обычный запуск. Если ошибка сохраняется, исправьте монтирование или
+  запуск целевого контейнера и повторите проверку.
+- При сбое подготовки runner или SSH откройте шаг по ссылке из сообщения.
+  Проверьте установку Ansible, файлы SSH и Vault или доступность VPS в зависимости
+  от упавшего шага.
+
+Обычный ручной запуск выполняет те же проверки, что расписание.
 
 ```bash
-# Сроки и выдача: обновление по порогам + все проверки (то же делает плановый запуск)
-gh workflow run mtls.yml -R Cringe-Driven-Development-Team/infra && gh run watch -R Cringe-Driven-Development-Team/infra
+gh workflow run mtls.yml -R Cringe-Driven-Development-Team/infra
+gh run watch -R Cringe-Driven-Development-Team/infra
 # Вручную из ansible/ с ключами, как в «Подготовка и выкатка» выше
 ansible-playbook -i inventory/ci.yml renew-mtls.yml \
   -e "deploy_key_path=$HOME/.ssh/selectel_release" -e "jump_known_hosts=$HOME/.ssh/known_hosts" \
   --ssh-common-args="-o UserKnownHostsFile=$HOME/.ssh/known_hosts -o StrictHostKeyChecking=yes"
-# Срок на хосте (gateway; на VPS2 — server.crt)
-sudo openssl x509 -in /opt/cellestial/mtls/client.crt -noout -subject -enddate
+# Срок и отпечаток клиентского сертификата на gateway
+sudo openssl x509 -in /opt/cellestial/mtls/client.crt -noout -enddate -sha256 -fingerprint
 ```
 
-Автообновление на короткоживущих сертификатах: `gh workflow run mtls.yml -f short_lived=true` выпускает оба
-на 3 дня и пересоздаёт сервисы; обычный запуск (`gh workflow run mtls.yml` или плановый) перевыпускает их
-на 30 дней, запросы проходят. Сигнал о сбое: `-f simulate_failure=true` поднимает порог тревоги до 31 дня —
-проверка срока валит запуск, приходит сообщение в Telegram; сертификаты не меняются.
+- `-f force=true` перевыпускает все четыре сертификата с новыми ключами.
+- `-f short_lived=true` выпускает четыре сертификата на 3 дня с порогами
+  перевыпуска 2 дня и тревоги 1 день. Следующий обычный запуск вернёт срок 30 дней.
+- `-f simulate_failure=true` поднимает порог тревоги до 31 дня. При актуальных
+  сертификатах запуск завершится ошибкой срока клиентского сертификата BFF и
+  отправит тестовый сигнал в Telegram без перевыпуска.
 
 ### Аварийная замена
 
-Прокси доверяет любому действующему `cellestial-bff` от CA, BFF — любому серверному от CA с адресом VPS2.
-Поэтому при компрометации **любого** ключа — клиентского (gateway или локальный, `local-mtls.yml`),
-серверного или CA — меняется CA: только так прежние сертификаты перестают приниматься сразу, а не через
-оставшиеся до 30 дней.
+При компрометации ключа CA, клиентского или серверного ключа замените общий CA,
+чтобы отозвать старые сертификаты до истечения их срока. Порядок ниже рассчитан
+на стенд после переключения на микросервисы.
 
-1. Новый CA (на машине оператора, во временном каталоге):
+1. Создайте новый CA на машине оператора во временном каталоге.
 
    ```bash
    d=$(mktemp -d) && cd "$d" && umask 077
@@ -923,28 +943,25 @@ sudo openssl x509 -in /opt/cellestial/mtls/client.crt -noout -subject -enddate
      -addext "basicConstraints=critical,CA:TRUE,pathlen:0" -addext "keyUsage=critical,keyCertSign,cRLSign"
    ```
 
-2. Заменить `vault_bff_mtls_ca_cert` и `vault_bff_mtls_ca_key` содержимым `ca.crt` и `ca.key`
-   (`ansible-vault edit inventory/group_vars/all/vault.yml`, блочные скаляры `|`), удалить `$d`.
-3. Сразу применить из этой ветки: `renew-mtls.yml` (команда выше). CA на хостах меняется, оба сертификата
-   перевыпускаются с новыми ключами, `api-proxy` и `bff` пересоздаются, канал проверяется.
-4. Влить PR с новым Vault в main — иначе следующая выкатка и плановое обновление вернут прежний CA.
-5. Проверить, что прежние credentials отвергаются: с прежним клиентским сертификатом `curl --cert` к
-   `https://<VPS2>:8443/health` с gateway получает `400`, `verify.yml` проходит. Разработчикам —
-   перевыпустить локальный сертификат (`local-mtls.yml`).
+2. Замените `vault_bff_mtls_ca_cert` и `vault_bff_mtls_ca_key` содержимым `ca.crt` и `ca.key`
+   через `ansible-vault edit inventory/group_vars/all/vault.yml` (блочные скаляры `|`).
+   Затем удалите временный каталог.
+3. В окно обслуживания дождитесь завершения запущенных Frontend CD, Backend CD и `mtls.yml`.
+   Согласуйте паузу для других выкладок и ротаций до завершения замены. Если после переключения
+   на VPS2 ещё работает `api-proxy` монолита, остановите его в Compose-проекте `cellestial`.
+   Влейте PR с новым Vault. Оба CD берут плейбуки и Vault из `infra/main`.
+4. Повторно выкатите текущий релиз BFF через Frontend CD. `deploy-bff.yml` выпустит клиентский
+   сертификат от нового CA и применит его на gateway до проверок Backend CD.
+5. Выполните полный Backend CD (`services=all`, флаги первого запуска выключены). Укажите
+   текущий релиз, если он общий для всех сервисов, или согласованный полный выпуск.
+   Выкладка заменит сертификаты Identity, Workspace, OnlineConf, Environments и probe.
+   Отдельный клиент Environments для runtime-VPS использует свой CA.
+6. Запустите `mtls.yml` и выполните `verify.yml`. С gateway проверьте отказ TLS со старым
+   клиентским сертификатом на трёх маршрутах. Для локальных BFF перевыпустите клиентские
+   сертификаты через `local-mtls.yml` из `main`. При сбое устраните причину и повторите
+   соответствующий шаг с новым Vault.
 
-Плановая замена ключей без компрометации — `gh workflow run mtls.yml -f force=true`. Замена CA до
-истечения (до 2031-11-26) — те же шаги 1–4 за 1–2 месяца.
-
-### Первая выкладка
-
-1. Влит frontend#257, BFF с поддержкой TLS опубликован. Его CD до шага 2 может не пройти — это ожидаемо:
-   прежний `deploy-bff.yml` передаёт HTTP-адрес.
-2. Влит PR infra: `pulumi up` заменяет правило security group 8080 → 8443, `site.yml` — ufw и `PermitOpen`.
-   Канал BFF → Go не работает до шага 4; `verify.yml` этого запуска падает на проверках Go.
-3. `deploy-backend.yml` с текущим digest backend: сертификаты, `api-proxy`, Go без опубликованного 8080.
-   Его последняя проверка через BFF падает, пока BFF на прежней конфигурации.
-4. `deploy-bff.yml` с опубликованным digest BFF из frontend#257: HTTPS-адрес и файлы mTLS, проверка через BFF.
-5. `verify.yml` проходит; вход, refresh и защищённый запрос в браузере работают (браузер → BFF → Go).
+Плановую замену CA проведите за 1–2 месяца до 2031-11-26 по той же процедуре.
 
 ## Runtime-VPS сессий (infra#89)
 
@@ -1405,8 +1422,13 @@ frontend#283 следующие HTTPS origins и путь API:
 Сохраните передачу доверенного CA, сертификата и ключа через
 `GO_API_TLS_CA_FILE`, `GO_API_TLS_CERT_FILE`, `GO_API_TLS_KEY_FILE`.
 Штатный выпуск и ротация клиентского сертификата BFF добавляют DNS SAN
-`bff.internal.cellestial.ru`. Перед первым переключением примените
-`renew-mtls.yml`, чтобы перевыпустить действующий сертификат без этого SAN.
+`bff.internal.cellestial.ru`. Перед первым переключением запустите
+`deploy-bff.yml` с digest и SHA текущего релиза BFF. Для первой выкатки BFF
+укажите целевой релиз. Плейбук выпустит клиентский сертификат при необходимости,
+в том числе если у действующего сертификата отсутствует этот SAN.
+Команда приведена в [инструкции по выкатке BFF](ansible/README.md#bff-выкатка-проверка-и-откат).
+После выкладки Identity, Workspace и OnlineConf выполните `renew-mtls.yml` на
+работающем BFF и трёх сервисах.
 При запросе к обоим API BFF использует этот сертификат и `X-BFF-Key`. Разрешения Selectel
 на 8444 и 8445 привязаны только к приватному адресу gateway. gRPC между
 сервисами идёт по сети Compose, gRPC probes используют отдельную identity

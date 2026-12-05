@@ -1,38 +1,78 @@
 ---
-- name: Probe the private HTTPS API with and without the S2S key
-  ansible.builtin.command:
-    argv:
-      - curl
-      - --silent
-      - --max-time
-      - "10"
-      - --output
-      - /dev/null
-      - --write-out
-      - "%{http_code}"
-      - --cacert
-      - "{{ app_mtls_dir }}/ca.crt"
-      - --cert
-      - "{{ app_mtls_dir }}/client.crt"
-      - --key
-      - "{{ app_mtls_dir }}/client.key"
-      - --resolve
-      - "{{ service }}.internal.cellestial.ru:{{ microservices_ports[service].http }}:{{ app_backend_address }}"
-      - --header
-      - "{{ 'X-BFF-Key: ' ~ bff_api_key if item == 401 else 'X-BFF-Key:' }}"
-      - "https://{{ service }}.internal.cellestial.ru:{{ microservices_ports[service].http }}{{ {'identity': '/api/v1/users/me', 'workspace': '/api/v1/notebooks', 'onlineconf': '/admin/access'}[service] }}"
-  loop:
-    - 403
-    - 401
+- name: Check private HTTPS from the gateway
+  vars:
+    microservices_https_host: "{{ service }}.internal.cellestial.ru"
+    microservices_https_port: "{{ microservices_ports[service].http }}"
+    microservices_https_path: "{{ {'identity': '/api/v1/users/me', 'workspace': '/api/v1/notebooks', 'onlineconf': '/admin/access'}[service] }}"
   delegate_to: "{{ groups['gateway'][0] }}"
-  register: microservices_https
-  changed_when: false
-  failed_when: false
-  no_log: true
+  block:
+    - name: Probe the private HTTPS API with and without the S2S key
+      ansible.builtin.command:
+        argv: >-
+          {{ ['curl', '--disable', '--silent', '--max-time', '10', '--noproxy', '*',
+              '--output', '/dev/null', '--write-out', '%{http_code}', '--cacert', app_mtls_dir ~ '/ca.crt',
+              '--cert', app_mtls_dir ~ '/client.crt', '--key', app_mtls_dir ~ '/client.key',
+              '--resolve', microservices_https_host ~ ':' ~ microservices_https_port ~ ':' ~ app_backend_address]
+             + (['--header', '@-'] if item == 401 else [])
+             + ['https://' ~ microservices_https_host ~ ':' ~ microservices_https_port ~ microservices_https_path] }}
+        stdin: "{{ 'X-BFF-Key: ' ~ bff_api_key if item == 401 else '' }}"
+        expand_argument_vars: false
+      loop:
+        - 403
+        - 401
+      register: microservices_https
+      changed_when: false
+      failed_when: false
+      no_log: true
 
-- name: Record the private HTTPS smoke result
+    # curl can hide alert 116 (certificate_required) if the peer closes before HTTP is sent.
+    - name: Probe the private HTTPS API without a client certificate
+      ansible.builtin.shell:
+        cmd: |
+          set -o pipefail
+          printf 'GET %s HTTP/1.1\r\nHost: %s:%s\r\nConnection: close\r\n\r\n' \
+            {{ microservices_https_path | quote }} {{ microservices_https_host | quote }} {{ microservices_https_port | quote }} |
+          timeout 10 openssl s_client -quiet -brief -ign_eof -verify_return_error \
+            -connect {{ (app_backend_address ~ ':' ~ microservices_https_port) | quote }} \
+            -servername {{ microservices_https_host | quote }} -verify_hostname {{ microservices_https_host | quote }} \
+            -CAfile {{ (app_mtls_dir ~ '/ca.crt') | quote }} -no-CApath -no-CAstore |
+            awk 'NR == 1 && $1 ~ /^HTTP\/1[.][01]$/ && $2 ~ /^[1-5][0-9][0-9]$/ { print $2 }'
+        executable: /bin/bash
+      environment:
+        LC_ALL: C
+      when: microservices_https_require_client_cert | default(false) | bool
+      register: microservices_https_anonymous
+      changed_when: false
+      failed_when: false
+      no_log: true
+
+- name: Record the private HTTPS result
+  vars:
+    microservices_https_codes: "{{ microservices_https.results | map(attribute='stdout') | list }}"
+  ansible.builtin.set_fact:
+    microservices_https_result: >-
+      {%- if microservices_https.results | rejectattr('rc', 'equalto', 0) | list -%}
+        {{ {'passed': false, 'category': 'check_error'} }}
+      {%- elif microservices_https_codes != ['403', '401'] -%}
+        {%- set status = microservices_https_codes[1 if microservices_https_codes[0] == '403' else 0] | int -%}
+        {{ {'passed': false, 'category': 'http_status', 'status': status}
+           if 100 <= status <= 599 else {'passed': false, 'category': 'check_error'} }}
+      {%- elif microservices_https_anonymous is skipped -%}
+        {{ {'passed': true} }}
+      {%- elif 100 <= microservices_https_anonymous.stdout | int <= 599 -%}
+        {{ {'passed': false, 'category': 'client_certificate_accepted', 'status': microservices_https_anonymous.stdout | int} }}
+      {%- elif microservices_https_anonymous.rc == 1
+          and 'SSL alert number 116' in microservices_https_anonymous.stderr
+          and 'Verification: OK' in microservices_https_anonymous.stderr_lines
+          and microservices_https_anonymous.stderr_lines | select('match', '^Peer certificate: .+') | list -%}
+        {{ {'passed': true} }}
+      {%- else -%}
+        {{ {'passed': false, 'category': 'check_error'} }}
+      {%- endif -%}
+
+- name: Record the private HTTPS smoke result for deployment
   ansible.builtin.set_fact:
     microservices_facts: >-
       {{ microservices_facts | combine({'checks': {service: {'smoke':
-         'passed' if microservices_https.results | map(attribute='stdout') | list == ['403', '401'] else 'failed'}}},
-         recursive=true) }}
+         'passed' if microservices_https_result.passed else 'failed'}}}, recursive=true) }}
+  when: microservices_https_record_smoke | default(false) | bool

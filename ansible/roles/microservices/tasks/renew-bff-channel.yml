@@ -1,0 +1,193 @@
+---
+- name: Renew and verify one certificate owner
+  block:
+    - name: Identify the certificate being issued
+      ansible.builtin.set_fact:
+        bff_mtls_failure: "{{ {'owner': service, 'stage': 'issuance'} }}"
+
+    - name: Issue or renew the BFF client on the gateway
+      when: bff_mtls_client
+      delegate_to: "{{ bff_mtls_gateway }}"
+      vars:
+        app_compose_dir: "{{ bff_mtls_gateway_project }}"
+        app_mtls_dir: "{{ bff_mtls_gateway_dir }}"
+        app_mtls_name: client
+      block:
+        - name: Run the shared client issuance tasks
+          ansible.builtin.include_tasks: "{{ playbook_dir }}/roles/app/tasks/mtls-cert.yml"
+
+    - name: Issue or renew the service certificate on the backend
+      ansible.builtin.include_tasks: cert.yml
+      vars:
+        certificate_service: "{{ service }}"
+      when: not bff_mtls_client
+
+    - name: Identify the running certificate owner
+      ansible.builtin.set_fact:
+        bff_mtls_failure: "{{ {'owner': service, 'stage': 'apply'} }}"
+
+    - name: Find the running Compose container and any TLS file changed since it started
+      ansible.builtin.shell:
+        cmd: |
+          set -eu
+          id=$(docker compose --project-name {{ 'cellestial' if bff_mtls_client else 'cellestial-services' }} ps -q {{ service | quote }})
+          test -n "$id"
+          started=$(docker inspect --format '{{ '{{.State.StartedAt}}' }}' "$id")
+          printf '%s\n' "$id"
+          cd {{ bff_mtls_dir | quote }}
+          # A prepared key keeps its mtime when installed by rename. Its ctime records installation.
+          find ca.crt {{ bff_mtls_name }}.crt {{ bff_mtls_name }}.key -maxdepth 0 -newerct "$started" -print -quit
+        chdir: "{{ bff_mtls_project_dir }}"
+      delegate_to: "{{ bff_mtls_owner_host }}"
+      register: bff_mtls_container
+      changed_when: false
+      # Compose can include values from a malformed .env in its diagnostics.
+      no_log: true
+
+    - name: Read the installed service fingerprint
+      ansible.builtin.command:
+        argv: [openssl, x509, -in, "{{ bff_mtls_dir }}/{{ service }}.crt", -noout, -sha256, -fingerprint]
+      register: bff_mtls_installed
+      changed_when: false
+      when: not bff_mtls_client
+
+    - name: Read the leaf presented by an already up-to-date process
+      ansible.builtin.shell: &read_served_leaf
+        cmd: |
+          set -euo pipefail
+          cd {{ bff_mtls_gateway_dir | quote }}
+          deadline=$((SECONDS + {{ bff_mtls_leaf_wait_seconds | default(0) | int }}))
+          probe_timeout=10
+          until peer=$(timeout "$probe_timeout" openssl s_client -connect {{ (bff_mtls_backend_address ~ ':' ~ microservices_ports[service].http) | quote }} \
+            -servername {{ microservices_tls[service].san | quote }} -verify_hostname {{ microservices_tls[service].san | quote }} \
+            -verify_return_error -CAfile ca.crt -no-CApath -no-CAstore -cert client.crt -key client.key </dev/null 2>/dev/null); do
+            (( SECONDS + 2 < deadline )) || exit 1
+            sleep 2
+            remaining=$((deadline - SECONDS))
+            (( remaining > 0 )) || exit 1
+            probe_timeout=$((remaining < 10 ? remaining : 10))
+          done
+          openssl x509 -sha256 -fingerprint -noout <<< "$peer"
+          openssl x509 -noout -checkend {{ app_mtls_alert_days | int * 86400 }} <<< "$peer" >/dev/null || exit 42
+        executable: /bin/bash
+      delegate_to: "{{ bff_mtls_gateway }}"
+      register: bff_mtls_before
+      changed_when: false
+      failed_when: false
+      when:
+        - not bff_mtls_client
+        - bff_mtls_container.stdout_lines | length == 1
+
+    # A retired CA or an expired leaf can stop strict verification before it returns a fingerprint.
+    # The anonymous handshake may end in certificate_required. Only x509 parsing matters here.
+    - name: Read the leaf from the backend's own published port without BFF credentials
+      ansible.builtin.shell:
+        cmd: >-
+          timeout 10 openssl s_client -showcerts -connect {{ (bff_mtls_backend_address ~ ':' ~ microservices_ports[service].http) | quote }}
+          -servername {{ microservices_tls[service].san | quote }} </dev/null 2>/dev/null
+          | openssl x509 -noout -sha256 -fingerprint
+      register: bff_mtls_local_leaf
+      changed_when: false
+      failed_when: false
+      when: bff_mtls_before is not skipped and bff_mtls_before.rc not in [0, 42]
+
+    - name: Restart only the container with unapplied files or a different leaf
+      vars:
+        fingerprint: >-
+          {{ bff_mtls_before.stdout if bff_mtls_before.rc in [0, 42] else
+             bff_mtls_local_leaf.stdout if bff_mtls_local_leaf.rc == 0 else '' }}
+      ansible.builtin.command:
+        argv: [docker, restart, "{{ bff_mtls_container.stdout_lines[0] }}"]
+      delegate_to: "{{ bff_mtls_owner_host }}"
+      register: bff_mtls_restart
+      changed_when: true
+      when: >-
+        bff_mtls_container.stdout_lines | length > 1 or
+        (not bff_mtls_client and fingerprint | length > 0 and fingerprint != bff_mtls_installed.stdout)
+
+    - name: Wait for the BFF to become healthy with its client certificate
+      ansible.builtin.command:
+        argv: [docker, inspect, --format, "{{ '{{.State.Health.Status}}' }}", "{{ bff_mtls_container.stdout_lines[0] }}"]
+      delegate_to: "{{ bff_mtls_gateway }}"
+      register: bff_mtls_health
+      changed_when: false
+      until: bff_mtls_health.rc != 0 or bff_mtls_health.stdout != 'starting'
+      failed_when: bff_mtls_health.rc != 0 or bff_mtls_health.stdout != 'healthy'
+      retries: "{{ (app_wait_timeout | int + 1) // 2 }}"
+      delay: 2
+      when: bff_mtls_client
+
+    - name: Verify the BFF client expiry
+      when: bff_mtls_client
+      block:
+        - name: Identify the BFF client expiry check
+          ansible.builtin.set_fact:
+            bff_mtls_failure: "{{ {'owner': service, 'stage': 'expiry'} }}"
+
+        - name: The BFF client certificate outlives the alert threshold
+          ansible.builtin.command:
+            argv: [openssl, x509, -in, "{{ bff_mtls_gateway_dir }}/client.crt", -noout, -checkend, "{{ app_mtls_alert_days | int * 86400 }}"]
+          delegate_to: "{{ bff_mtls_gateway }}"
+          changed_when: false
+
+    - name: Verify the running service and API from the gateway
+      when: not bff_mtls_client
+      block:
+        - name: Identify the service TLS check
+          ansible.builtin.set_fact:
+            bff_mtls_failure: "{{ {'owner': service, 'stage': 'tls'} }}"
+
+        - name: Wait for the restarted process to present a verified leaf
+          ansible.builtin.shell: *read_served_leaf
+          delegate_to: "{{ bff_mtls_gateway }}"
+          vars:
+            # Match the startup window used by the deployment probe (files/probe.py).
+            bff_mtls_leaf_wait_seconds: 90
+          register: bff_mtls_after
+          changed_when: false
+          failed_when: bff_mtls_after.rc not in [0, 42]
+          when: bff_mtls_restart is changed
+
+        - name: Classify the verified leaf before probing the API
+          vars:
+            served: "{{ bff_mtls_after if bff_mtls_restart is changed else bff_mtls_before }}"
+          ansible.builtin.set_fact:
+            bff_mtls_failure:
+              owner: "{{ service }}"
+              stage: >-
+                {{ 'tls' if served.rc not in [0, 42] else
+                   'fingerprint' if served.stdout != bff_mtls_installed.stdout else
+                   'expiry' if served.rc == 42 else 'api' }}
+
+        - name: Require the installed service leaf with sufficient remaining lifetime
+          ansible.builtin.assert:
+            that: bff_mtls_failure.stage == 'api'
+            fail_msg: "Certificate check failed for {{ service }} ({{ bff_mtls_failure.stage }})."
+
+        - name: Check the API with and without BFF credentials
+          ansible.builtin.include_tasks: https.yml
+          vars:
+            app_mtls_dir: "{{ bff_mtls_gateway_dir }}"
+            app_backend_address: "{{ bff_mtls_backend_address }}"
+            microservices_https_require_client_cert: true
+
+        - name: Record the API outcome and any safe failure details
+          ansible.builtin.set_fact:
+            bff_mtls_api_results: "{{ bff_mtls_api_results | default({}) | combine({service: microservices_https_result}) }}"
+            bff_mtls_failure: >-
+              {{ bff_mtls_failure | combine(microservices_https_result | dict2items
+                 | selectattr('key', 'in', ['category', 'status']) | items2dict) }}
+
+        - name: The service passes all private API checks
+          ansible.builtin.assert:
+            that: microservices_https_result.passed
+            fail_msg: "Private API check failed for {{ service }}: {{ bff_mtls_failure }}"
+  rescue:
+    - name: Remember the first failed owner while other services finish
+      ansible.builtin.set_fact:
+        bff_mtls_first_failure: "{{ bff_mtls_first_failure | default(bff_mtls_failure) }}"
+
+    - name: Stop if the shared BFF identity cannot be used
+      ansible.builtin.fail:
+        msg: "Daily mTLS failed for bff: {{ bff_mtls_failure }}"
+      when: bff_mtls_client

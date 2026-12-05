@@ -47,6 +47,7 @@ GROUPS = {
         'targets': ('test_backend_probes',),
         'paths': ('ansible/roles/app/*', 'ansible/deploy-backend.yml', 'ansible/deploy-bff.yml',
                   'ansible/renew-mtls.yml', 'ansible/verify.yml',
+                  'ansible/roles/microservices/tasks/https.yml', 'ansible/roles/microservices/tasks/main.yml',
                   'ansible/inventory/group_vars/backend/*', 'ansible/inventory/group_vars/gateway/*',
                   'ansible/tests/test_backend_probes.py', 'ansible/tests/docker_stub.py'),
     },
@@ -54,7 +55,11 @@ GROUPS = {
         'targets': ('test_mtls',),
         'paths': ('ansible/roles/app/tasks/mtls-cert.yml', 'ansible/roles/app/defaults/*',
                   'ansible/inventory/group_vars/backend/*', 'ansible/inventory/group_vars/gateway/*',
-                  'ansible/local-mtls.yml', 'ansible/renew-mtls.yml', 'ansible/tests/test_mtls.py'),
+                  'ansible/roles/microservices/defaults/main.yml', 'ansible/roles/microservices/tasks/cert.yml',
+                  'ansible/roles/microservices/tasks/https.yml',
+                  'ansible/roles/microservices/tasks/renew-bff-channel.yml',
+                  'ansible/local-mtls.yml', 'ansible/renew-mtls.yml', 'ansible/tests/test_mtls.py',
+                  '.github/workflows/mtls.yml', 'scripts/ansible-ci-secrets.sh'),
     },
     'hooks': {
         'targets': (

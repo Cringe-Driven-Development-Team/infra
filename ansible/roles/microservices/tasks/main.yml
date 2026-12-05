@@ -263,6 +263,8 @@
 
 - name: Verify private application HTTPS with the BFF identity
   ansible.builtin.include_tasks: https.yml
+  vars:
+    microservices_https_record_smoke: true
   loop: "{{ microservices_selected_services | intersect(['identity', 'workspace', 'onlineconf']) }}"
   loop_control:
     loop_var: service
