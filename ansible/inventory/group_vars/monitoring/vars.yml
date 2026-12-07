@@ -1,10 +1,15 @@
 ---
-ansible_host: "{{ monitoring_private_ip }}"
 ansible_ssh_args: >-
   -C -o ControlMaster=auto -o ControlPersist=60s -o IdentitiesOnly=yes
   -o StrictHostKeyChecking=yes -o ForwardAgent=no
-# Вход через gateway (infra#238), как на VPS2
-ansible_ssh_extra_args: "{{ gateway_proxy_ssh_args }}"
+# Один маршрут через VPS1 для SSH, SFTP и SCP (infra#238).
+ansible_ssh_common_args: "{{ gateway_proxy_ssh_args }}"
+# Приватный IPv4 порта VPS1 из OpenStack, тот же адрес, что в gatewayPrivateIp.
+app_gateway_address: >-
+  {{ hostvars[groups['gateway'][0]].openstack.addresses['private-network']
+     | selectattr('OS-EXT-IPS:type', 'equalto', 'fixed')
+     | selectattr('version', 'equalto', 4)
+     | map(attribute='addr') | first }}
 firewall_rules:
   - { name: SSH с VPS1, port: "22", proto: tcp, src: "{{ app_gateway_address }}/32" }
   - { name: HTTP, port: "80", proto: tcp }

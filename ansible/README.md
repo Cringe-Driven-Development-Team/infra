@@ -492,7 +492,9 @@ ansible-playbook -i inventory/ci.yml deploy-bff.yml \
 Группа `backend` — сервер Pulumi с `metadata.role: backend`, без публичного IP; `ansible_host` — его
 приватный адрес. Ansible ходит на неё через gateway: `ansible_ssh_extra_args` в `group_vars/backend`
 берёт `ProxyCommand` из `gateway_proxy_ssh_args` (`group_vars/all`) с ключом `deploy_key_path` (known_hosts
-gateway — `jump_known_hosts`); тем же путём — VPS4 мониторинга. sshd на gateway пускает пересылку только на
+gateway — `jump_known_hosts`). Для VPS4 динамический inventory выбирает приватный IPv4,
+а `group_vars/monitoring` передаёт тот же `ProxyCommand` в `ansible_ssh_common_args` для SSH, SFTP и SCP.
+sshd на gateway пускает пересылку только на
 `VPS2:22`, `VPS2:8443` и `VPS4:22` (`ssh_hardening_jump_targets`; 8443 — [туннель локального BFF](#ssh-туннель-локального-bff-к-go-api-infra155)). `site.yml` настраивает VPS2 так же,
 как gateway, без Caddy; ufw на ней пускает 22 и 8443 только с `app_gateway_address`.
 

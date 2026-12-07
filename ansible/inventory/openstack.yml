@@ -1,8 +1,8 @@
 ---
-# Dynamic inventory: единственная VPS проекта, созданного Pulumi.
+# Dynamic inventory: VPS проекта, созданного Pulumi.
 # Учётные данные — облако selectel: из OS_* (. ./env.sh) или из ansible/clouds.yaml
 # (см. clouds.yaml.example, файл в .gitignore). Запускать из каталога ansible/: путь clouds.yaml относительный.
-# ansible_host: floating IP сервера (публичный адрес), у VPS2 без него — приватный адрес.
+# VPS2 и VPS4 доступны по приватным адресам, VPS1 и VPS3 — по floating IP.
 plugin: openstack.cloud.openstack
 clouds_yaml_path:
   - clouds.yaml
@@ -20,3 +20,12 @@ groups:
   # Вспомогательная VPS для сервиса вебхуков — плейбук auxiliary.yml
   auxiliary: (openstack.metadata | default({})).get('role') == 'auxiliary'
   monitoring: (openstack.metadata | default({})).get('role') == 'monitoring'
+# Переопределяем обе переменные, которые openstack.cloud выставляет на уровне хоста.
+compose:
+  ansible_host: &monitoring_ssh_host >-
+    (openstack.addresses['private-network']
+     | selectattr('OS-EXT-IPS:type', 'equalto', 'fixed')
+     | selectattr('version', 'equalto', 4)
+     | map(attribute='addr') | first)
+    if (openstack.metadata | default({})).get('role') == 'monitoring' else ansible_host
+  ansible_ssh_host: *monitoring_ssh_host

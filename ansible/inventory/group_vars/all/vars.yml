@@ -27,10 +27,10 @@ docker_users:
 # Приложение закреплено: Caddy/BFF на gateway, Go API/Postgres/Redis на приватной VPS2.
 # Приватный адрес VPS2 (выход Pulumi backendPrivateIp): из inventory, где он ansible_host группы backend
 app_backend_address: "{{ hostvars[groups['backend'][0]]['ansible_host'] if groups.get('backend') else '' }}"
-# Вход на приватные VPS2 и VPS4 через gateway: ProxyCommand с тем же ключом deploy. Группы задают его в
-# ansible_ssh_extra_args, а не common_args: CI передаёт свой --ssh-common-args (known_hosts), он не должен
-# затирать прокси. jump_known_hosts — known_hosts для gateway (CI: -e jump_known_hosts=<файл>); для
-# конечного хоста — обычный UserKnownHostsFile/~/.ssh/known_hosts.
+# Вход на VPS2 и VPS4 через gateway с ключом deploy. Backend задаёт ProxyCommand в
+# ansible_ssh_extra_args, чтобы CI мог передать --ssh-common-args для known_hosts.
+# Monitoring задаёт его в ansible_ssh_common_args для всех SSH-транспортов.
+# jump_known_hosts — known_hosts для gateway (CI: -e jump_known_hosts=<файл>).
 jump_known_hosts: "~/.ssh/known_hosts"
 gateway_proxy_ssh_args: >-
   -o ProxyCommand="ssh -W %h:%p -q -i {{ deploy_key_path }} -o IdentitiesOnly=yes
