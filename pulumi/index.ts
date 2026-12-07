@@ -16,7 +16,7 @@ const gateway = createGateway(c, f);
 const backend = createBackend(c, f, gateway.port);
 const storage = createStorage(c, f);
 const auxiliary = createAuxiliary(c, f);
-const monitoring = c.monitoring && auxiliary ? createMonitoring(c, c.monitoring, f, auxiliary) : undefined;
+const monitoring = c.monitoring && auxiliary ? createMonitoring(c, c.monitoring, f, auxiliary, gateway.port) : undefined;
 const runtime = createRuntime(c, f, backend, [
   gateway.floatingIp.address, auxiliary?.floatingIp.address, monitoring?.address,
 ]);

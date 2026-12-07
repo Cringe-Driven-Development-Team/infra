@@ -1572,14 +1572,16 @@ json.dump({name: outputs[key] for name, key in keys.items()}, sys.stdout)
 
 ### SSH и настройка
 
-Добавьте в клиентский `~/.ssh/config` два хоста. Подставьте адреса из
-`auxiliaryPublicIp` и `monitoringPrivateIp`. До первого подключения добавьте в
-`known_hosts` проверенные ключи обоих адресов. Отпечаток нового VPS4 сверяйте через
-консоль Selectel, откуда можно прочитать публичный ключ sshd.
+SSH и Ansible ходят на VPS4 через VPS1 (infra#238), как на VPS2: Ansible задаёт
+`ProxyCommand` в `group_vars/monitoring`. Для ручного входа добавьте в клиентский
+`~/.ssh/config` два хоста и подставьте `monitoringPrivateIp`. До первого подключения
+добавьте в `known_hosts` проверенные ключи `cellestial.ru` и приватного адреса VPS4.
+Отпечаток нового VPS4 сверяйте через консоль Selectel, откуда можно прочитать
+публичный ключ sshd.
 
 ```sshconfig
-Host cellestial-vps3
-    HostName <auxiliaryPublicIp>
+Host cellestial-vps1
+    HostName cellestial.ru
     User deploy
     IdentityFile ~/.ssh/selectel_release
     IdentitiesOnly yes
@@ -1593,24 +1595,25 @@ Host cellestial-vps4
     IdentitiesOnly yes
     StrictHostKeyChecking yes
     ForwardAgent no
-    ProxyJump cellestial-vps3
+    ProxyJump cellestial-vps1
 ```
 
-Из `ansible/` сначала настройте VPS3, затем выполните bootstrap VPS4 и полный плейбук.
-При ручном запуске `auxiliary.yml` передавайте тот же файл переменных, чтобы сохранить
-разрешение SSH-перехода. CI получает адрес назначения из конфигурации prod.
+Из `ansible/` сначала разрешите переход на VPS1, затем выполните bootstrap VPS4 и полный
+плейбук. Назначение `VPS4:22` на VPS1 берётся из `infra:monitoringPrivateIp`, поэтому
+штатный `site.yml` его сохраняет. VPS3 пересылку не разрешает.
 
 ```sh
-ansible-playbook monitoring.yml --limit auxiliary -e @/tmp/cellestial-monitoring-vars.json
+ansible-playbook monitoring.yml --limit gateway -e @/tmp/cellestial-monitoring-vars.json
 ansible-playbook bootstrap.yml --limit monitoring -e @/tmp/cellestial-monitoring-vars.json
 ansible-playbook monitoring.yml -e @/tmp/cellestial-monitoring-vars.json
 ```
 
 ### Приёмка на стенде
 
-- Убедитесь, что `ssh cellestial-vps4` и `ansible monitoring -m ping -e @/tmp/cellestial-monitoring-vars.json`
-  проходят с клиента, у которого нет SSH-маршрута через VPS1. Проверьте из интернета отказ
-  соединения на `<monitoringPublicIp>:22`.
+- Убедитесь, что `ssh cellestial-vps4 'hostname; id -un'` возвращает
+  `pulumi-server-monitoring` и `deploy`, а `ansible monitoring -m ping -e @/tmp/cellestial-monitoring-vars.json`
+  — `pong`. Проверьте отказ `ssh -J <deploy@auxiliaryPublicIp> deploy@<monitoringPrivateIp>`
+  (`administratively prohibited`) и соединения из интернета на `<monitoringPublicIp>:22`.
 - До установки Grafana на стенде запустите временный HTTP-контейнер на
   `cellestial-monitoring` с сетевым алиасом `grafana` и слушателем на 3000:
 

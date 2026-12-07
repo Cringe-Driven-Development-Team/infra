@@ -200,7 +200,7 @@ describe("сборка модулей", () => {
       .toMatchObject({ flavorId: "flavor:SL1.4-8192", blockDevices: [{ bootIndex: 0, deleteOnTermination: false }] });
 
     const rule = (name: string) => find("openstack:networking/secGroupRule:SecGroupRule", name).inputs;
-    expect(rule("monitoring-ssh")).toMatchObject({ portRangeMin: 22, portRangeMax: 22, remoteIpPrefix: "192.168.199.30/32" });
+    expect(rule("monitoring-ssh")).toMatchObject({ portRangeMin: 22, portRangeMax: 22, remoteIpPrefix: "192.168.199.225/32" });
     expect(rule("monitoring-http")).toMatchObject({ portRangeMin: 80, portRangeMax: 80, remoteIpPrefix: "0.0.0.0/0" });
     expect(rule("monitoring-https")).toMatchObject({ portRangeMin: 443, portRangeMax: 443, remoteIpPrefix: "0.0.0.0/0" });
     expect(find("openstack:networking/secGroupRule:SecGroupRule", "gateway-tcp9180").inputs).toMatchObject({

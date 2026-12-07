@@ -1,6 +1,7 @@
 ---
-- name: Настроить пересылку SSH с VPS3 на VPS4
-  hosts: auxiliary
+# VPS1 пускает SSH-переход на VPS4, VPS3 пересылку больше не разрешает (infra#238)
+- name: Настроить пересылку SSH с VPS1 на VPS4
+  hosts: gateway:auxiliary
   become: true
   pre_tasks:
     - name: Проверить адрес назначения
