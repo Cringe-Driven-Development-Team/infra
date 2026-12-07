@@ -7,6 +7,7 @@ import { Foundation } from "./foundation";
 // createMonitoring создаёт VPS4 с отдельным портом и сохраняемым загрузочным томом.
 export function createMonitoring(
   c: InfraConfig, monitoring: NonNullable<InfraConfig["monitoring"]>, f: Foundation, auxiliary: Auxiliary,
+  gatewayPort: openstack.networking.Port,
 ): openstack.networking.FloatingIp {
   const withOs = { provider: f.os };
   const group = new openstack.networking.SecGroup("monitoring", { name: "monitoring" }, withOs);
@@ -22,7 +23,7 @@ export function createMonitoring(
     }, withOs);
 
   const ingress = [
-    allowTcp("monitoring-ssh", group.id, 22, auxiliary.port.allFixedIps.apply((ips) => `${ips[0]}/32`)),
+    allowTcp("monitoring-ssh", group.id, 22, gatewayPort.allFixedIps.apply((ips) => `${ips[0]}/32`)),
     allowTcp("monitoring-http", group.id, 80, "0.0.0.0/0"),
     allowTcp("monitoring-https", group.id, 443, "0.0.0.0/0"),
   ];
