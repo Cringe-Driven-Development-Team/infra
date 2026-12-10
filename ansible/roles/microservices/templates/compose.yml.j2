@@ -20,6 +20,9 @@ services:
         bind:
           create_host_path: false
 {% endif %}
+{% if service == 'workspace' %}
+      - ./notebook-pdf-socket:/run/notebook-pdf:ro
+{% endif %}
 {% if service == 'environments' %}
       - {{ microservices_runtime_secrets_dir }}:/run/secrets/runtime:ro
       - {{ microservices_runtime_dir }}:/app/deploy/runtime:ro
@@ -44,6 +47,31 @@ services:
         aliases:
           - {{ service }}.internal.cellestial.ru
 {% endfor %}
+  notebook-pdf:
+    profiles: [notebook-pdf]
+    image: {{ microservices_desired.workspace.image_ref | to_json }}
+    pull_policy: never
+    command: ["python", "/app/pdf/worker.py", "/run/notebook-pdf/pdf.sock"]
+    restart: unless-stopped
+    network_mode: none
+    init: true
+    read_only: true
+    cap_drop: [ALL]
+    cap_add: [SYS_CHROOT]
+    security_opt:
+      - no-new-privileges:true
+      - "seccomp:{{ microservices_root }}/notebook-pdf-seccomp.json"
+    mem_limit: 1280m
+    cpus: 2
+    tmpfs:
+      - /tmp:size=128m,mode=1777
+    volumes:
+      - ./notebook-pdf-socket:/run/notebook-pdf
+    healthcheck:
+      test: ["CMD", "python", "/app/pdf/worker.py", "/run/notebook-pdf/pdf.sock", "--check"]
+      interval: 5s
+      timeout: 4s
+      retries: 8
 {% if microservices_metrics_scraper_address | default('') %}
   metrics:
     image: {{ app_api_proxy_image }}

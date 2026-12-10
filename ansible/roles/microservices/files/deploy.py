@@ -217,6 +217,25 @@ class Deployment:
             raise ValueError(f'{service}: migrated database schema differs from manifest')
         self.psql((self.root / f'{service}-grants.sql').read_text())
 
+    def prepare_notebook_pdf(self):
+        """Переключает изолированный конвертер вместе с версией Workspace."""
+        ref = self.desired['workspace']['image_ref']
+        label = run('docker', 'image', 'inspect', '--format',
+                    '{{ index .Config.Labels "ru.cellestial.notebook-pdf" }}', ref)
+        if label.strip() != b'1':
+            self.compose('rm', '-s', '-f', 'notebook-pdf')
+            return
+        profile = run('docker', 'run', '--rm', '--network', 'none', '--read-only',
+                      '--entrypoint', 'cat', ref, '/app/pdf/seccomp.json')
+        if json.loads(profile).get('defaultAction') != 'SCMP_ACT_ERRNO':
+            raise ValueError('workspace: notebook PDF seccomp profile must deny by default')
+        destination = self.root / 'notebook-pdf-seccomp.json'
+        temporary = destination.with_suffix('.tmp')
+        temporary.write_bytes(profile)
+        os.chmod(temporary, 0o600)
+        temporary.replace(destination)
+        self.compose('up', '-d', '--no-deps', '--force-recreate', '--wait', '--wait-timeout', '35', 'notebook-pdf')
+
     def deploy(self):
         validate(self.selected, self.before, self.desired, self.cutover)
         if self.inputs['action'] not in ('deploy', 'rollback') or self.cutover and self.inputs['action'] != 'deploy':
@@ -257,6 +276,8 @@ class Deployment:
                 self.migrate(service)
         for service in SERVICES:
             if service in self.selected:
+                if service == 'workspace':
+                    self.prepare_notebook_pdf()
                 self.compose('up', '-d', '--no-deps', '--force-recreate', service)
         if self.inputs.get('metrics'):
             self.compose('up', '-d', '--no-deps', '--force-recreate', 'metrics')

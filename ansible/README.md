@@ -235,6 +235,11 @@ RUNBOOK, «Вспомогательная VPS»).
 (`reverse_proxy bff:3000`). На VPS2 также работает проект `cellestial-services` в
 `/opt/cellestial/microservices`. BFF обращается по mTLS к Identity (`identity.internal.cellestial.ru:8444`),
 Workspace (`workspace.internal.cellestial.ru:8445`) и OnlineConf (`onlineconf.internal.cellestial.ru:8446`).
+PDF печатает контейнер `notebook-pdf`: он запускается из того же образа, что и Workspace,
+работает без сети и принимает снимок через Unix-сокет из приватного каталога на VPS2.
+Профиль seccomp из образа применяется только к этому контейнеру, чтобы Chromium
+запускался с собственной песочницей. Драйвер проверяет, что сокет отвечает, перед
+запуском нового Workspace. При откате на образ без конвертера контейнер удаляется.
 До перехода на микросервисы BFF обращался к Go API через `api-proxy` на 8443.
 Смена Caddyfile применяется `caddy reload` внутри контейнера, без рестарта.
 

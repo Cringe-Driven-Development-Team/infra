@@ -25,6 +25,14 @@
     - "{{ microservices_root }}"
     - "{{ microservices_root }}/tls"
 
+- name: Create the private Workspace PDF socket directory
+  ansible.builtin.file:
+    path: "{{ microservices_root }}/notebook-pdf-socket"
+    owner: "10001"
+    group: "10001"
+    state: directory
+    mode: "0700"
+
 - name: Look for the storage selected by clean start
   ansible.builtin.stat:
     path: "{{ microservices_root }}/clean-start.json"
