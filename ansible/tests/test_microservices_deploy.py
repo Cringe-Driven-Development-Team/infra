@@ -29,6 +29,36 @@ def version(service, digest='a', revision='b', migration=1):
 
 
 class PreflightTests(TestCase):
+    def test_workspace_renderer_uses_its_verified_release_and_profile(self):
+        module = load_driver()
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            deployment = module.Deployment(root, {
+                'selected': ['workspace'], 'before': {},
+                'desired': {'workspace': version('workspace')}, 'cutover': False,
+            })
+            with (patch.object(module, 'run', side_effect=[
+                      b'1\n', b'{"defaultAction":"SCMP_ACT_ERRNO"}',
+                  ]) as run, patch.object(deployment, 'compose') as compose):
+                deployment.prepare_notebook_pdf()
+            self.assertEqual(json.loads((root / 'notebook-pdf-seccomp.json').read_text()),
+                             {'defaultAction': 'SCMP_ACT_ERRNO'})
+            self.assertIn(deployment.desired['workspace']['image_ref'], run.call_args.args)
+            compose.assert_called_once_with('up', '-d', '--no-deps', '--force-recreate',
+                                            '--wait', '--wait-timeout', '35', 'notebook-pdf')
+
+    def test_workspace_renderer_is_removed_on_rollback_to_image_without_worker(self):
+        module = load_driver()
+        with tempfile.TemporaryDirectory() as temp:
+            deployment = module.Deployment(Path(temp), {
+                'selected': ['workspace'], 'before': {},
+                'desired': {'workspace': version('workspace')}, 'cutover': False,
+            })
+            with (patch.object(module, 'run', return_value=b'<no value>\n'),
+                  patch.object(deployment, 'compose') as compose):
+                deployment.prepare_notebook_pdf()
+            compose.assert_called_once_with('rm', '-s', '-f', 'notebook-pdf')
+
     def test_partial_selection_preserves_neighbours(self):
         module = load_driver()
         before = {service: version(service) for service in module.SERVICES}
@@ -144,12 +174,14 @@ class PreflightTests(TestCase):
 
             with (patch.object(deployment, 'pull') as pull, patch.object(deployment, 'migrate') as migrate,
                   patch.object(deployment, 'schema_version', return_value=1),
+                  patch.object(deployment, 'prepare_notebook_pdf') as prepare_pdf,
                   patch.object(deployment, 'compose', side_effect=compose),
                   patch.object(deployment, 'observed', side_effect=lambda: dict(running)),
                   patch.object(module, 'run', side_effect=RuntimeError('probe failed'))):
                 deployment.deploy()
                 pull.assert_called_once_with('workspace')
                 migrate.assert_called_once_with('workspace')
+                prepare_pdf.assert_called_once_with()
             self.assertEqual(running, desired)
             self.assertEqual(deployment.result['checks'], {
                 'workspace': {'image': 'passed', 'ready': 'failed', 'smoke': 'unknown'},
@@ -225,6 +257,8 @@ class TemplateTests(TestCase):
             (root / 'compose.yml').write_text(template.render(variables))
             completed = subprocess.run([*command, 'config', '--format', 'json'], check=True, cwd=root,
                                        capture_output=True, text=True, timeout=30)
+            pdf_profile = subprocess.run([*command, '--profile', 'notebook-pdf', 'config', '--format', 'json'],
+                                         check=True, cwd=root, capture_output=True, text=True, timeout=30)
         config = json.loads(completed.stdout)
         services = config['services']
         self.assertEqual(set(services), {'identity', 'workspace', 'environments', 'onlineconf', 'metrics'})
@@ -239,6 +273,17 @@ class TemplateTests(TestCase):
         for name in ('identity', 'workspace', 'onlineconf'):
             self.assertNotIn('/run/secrets/runtime', {v['target'] for v in services[name]['volumes']})
         self.assertIn('/run/secrets/runtime', {v['target'] for v in services['environments']['volumes']})
+        pdf = json.loads(pdf_profile.stdout)['services']['notebook-pdf']
+        self.assertEqual(pdf['image'], services['workspace']['image'])
+        self.assertEqual(pdf['network_mode'], 'none')
+        self.assertEqual(pdf['cap_drop'], ['ALL'])
+        self.assertEqual(pdf['cap_add'], ['SYS_CHROOT'])
+        self.assertTrue(pdf['read_only'])
+        self.assertNotIn('environment', pdf)
+        self.assertNotIn('ports', pdf)
+        self.assertEqual([v['target'] for v in pdf['volumes']], ['/run/notebook-pdf'])
+        workspace_socket, = [v for v in services['workspace']['volumes'] if v['target'] == '/run/notebook-pdf']
+        self.assertTrue(workspace_socket['read_only'])
 
     def test_access_token_configuration(self):
         from jinja2 import Environment, StrictUndefined
@@ -276,13 +321,15 @@ class TemplateTests(TestCase):
             microservices_aws={}, vault_workspace_cursor_key='fixture', vault_onlineconf_workspace_key='fixture',
             microservices_runtime_env={}, microservices_runtime_monitoring_scraper_ip='',
         )
-        for name in services:
+        for name in defaults['microservices_order']:
             rendered = dict(line.split('=', 1) for line in env.render(
                 values, service=name, app_access_token_ttl='7m').splitlines() if '=' in line)
             self.assertEqual(rendered.get('ACCESS_TOKEN_PRIVATE_KEY_FILE'),
                              '/run/secrets/jwt/access-private.pem' if name == 'identity' else None)
             self.assertEqual(rendered.get('ACCESS_TOKEN_PUBLIC_KEY_FILE'),
                              '/run/secrets/jwt/access-public.pem' if name in ('identity', 'workspace') else None)
+            self.assertEqual(rendered.get('NOTEBOOK_PDF_SOCKET'),
+                             '/run/notebook-pdf/pdf.sock' if name == 'workspace' else None)
             if name == 'identity':
                 self.assertEqual(rendered['ACCESS_TOKEN_TTL'], '7m')
                 self.assertEqual(rendered['JWT_SECRET'], 'legacy')
