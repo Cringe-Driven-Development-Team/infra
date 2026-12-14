@@ -41,6 +41,7 @@ app_gateway_address: 192.168.199.225
 monitoring_private_ip: >-
   {{ (lookup('ansible.builtin.file', playbook_dir ~ '/../pulumi/Pulumi.prod.yaml')
       | from_yaml).config.get('infra:monitoringPrivateIp', '') }}
+monitoring_faro_port: 12347
 monitoring_node_exporter_firewall_rules: >-
   {{ [{'name': 'Prometheus VPS4', 'port': '9100', 'proto': 'tcp', 'src': monitoring_private_ip}]
      if monitoring_private_ip and node_exporter_bind_ip | default('') not in ['', '127.0.0.1'] else [] }}

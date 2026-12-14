@@ -799,6 +799,20 @@ class DeploymentChecks(unittest.TestCase):
                 # блок с политикой не съедает перевод строки перед адресом сайта
                 self.assertIn("\ncellestial.ru {\n", rendered)
 
+    def test_caddy_routes_telemetry_only_to_the_private_receiver(self):
+        rendered = self.render_caddy(caddy_bff_deployed=True,
+                                     monitoring_private_ip="192.0.2.4", monitoring_faro_port=12347)
+        telemetry = rendered.split("handle /telemetry {", 1)[1].split("# Всё остальное", 1)[0]
+        self.assertIn("@faro method POST", telemetry)
+        self.assertIn("reverse_proxy 192.0.2.4:12347", telemetry)
+        self.assertIn("rewrite * /collect", telemetry)
+        self.assertIn("max_size 64KiB", telemetry)
+        self.assertIn("header_up -Cookie", telemetry)
+        self.assertIn("header_up -Authorization", telemetry)
+        self.assertIn("log_skip", telemetry)
+        self.assertIn("respond 405", telemetry)
+        self.assertNotIn("reverse_proxy bff", telemetry)
+
     def test_caddy_enforces_csp_when_report_only_is_off(self):
         # строка "false" — значение из -e caddy_csp_report_only=false
         for report_only in [False, "false"]:

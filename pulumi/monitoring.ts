@@ -26,6 +26,7 @@ export function createMonitoring(
     allowTcp("monitoring-ssh", group.id, 22, gatewayPort.allFixedIps.apply((ips) => `${ips[0]}/32`)),
     allowTcp("monitoring-http", group.id, 80, "0.0.0.0/0"),
     allowTcp("monitoring-https", group.id, 443, "0.0.0.0/0"),
+    allowTcp("monitoring-faro", group.id, 12347, gatewayPort.allFixedIps.apply((ips) => `${ips[0]}/32`)),
   ];
   allowTcp("auxiliary-metrics", auxiliary.securityGroup.id, 9100, `${monitoring.privateIp}/32`);
 

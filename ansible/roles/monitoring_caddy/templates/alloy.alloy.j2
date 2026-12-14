@@ -1,0 +1,40 @@
+faro.receiver "cellestial" {
+  log_format = "json"
+  extra_log_labels = { job = "browser", kind = "" }
+
+  server {
+    listen_address           = "{{ monitoring_private_ip }}"
+    listen_port              = {{ monitoring_faro_port }}
+    max_allowed_payload_size = "64KiB"
+
+    rate_limiting {
+      enabled    = true
+      strategy   = "global"
+      rate       = 50
+      burst_size = 100
+    }
+  }
+
+  sourcemaps {
+    download = false
+
+    cache {
+      ttl = "1h"
+    }
+
+    location {
+      minified_path_prefix = "https://{{ frontend_cdn_domain }}/releases/"
+      path                 = "https://{{ frontend_cdn_domain }}/releases/"
+    }
+  }
+
+  output {
+    logs = [loki.write.browser.receiver]
+  }
+}
+
+loki.write "browser" {
+  endpoint {
+    url = "http://127.0.0.1:3100/loki/api/v1/push"
+  }
+}

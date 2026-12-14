@@ -58,6 +58,28 @@ http://:9180 {
 		respond 404
 	}
 
+{% if monitoring_private_ip | default('') %}
+	handle /telemetry {
+		log_skip
+		@faro method POST
+		handle @faro {
+			request_body {
+				max_size 64KiB
+			}
+			rewrite * /collect
+			reverse_proxy {{ monitoring_private_ip }}:{{ monitoring_faro_port }} {
+				header_up -Cookie
+				header_up -Authorization
+				header_up -Referer
+			}
+		}
+		handle {
+			header Allow POST
+			respond 405
+		}
+	}
+{% endif %}
+
 	# Всё остальное — BFF: HTML с пользователем, HTTP API /api/*, публичные файлы сборки. Чанки JS и CSS
 	# браузер берёт с CDN каталога своего релиза напрямую. До первой выкатки BFF — заглушка.
 	handle {

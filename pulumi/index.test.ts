@@ -203,6 +203,10 @@ describe("сборка модулей", () => {
     expect(rule("monitoring-ssh")).toMatchObject({ portRangeMin: 22, portRangeMax: 22, remoteIpPrefix: "192.168.199.225/32" });
     expect(rule("monitoring-http")).toMatchObject({ portRangeMin: 80, portRangeMax: 80, remoteIpPrefix: "0.0.0.0/0" });
     expect(rule("monitoring-https")).toMatchObject({ portRangeMin: 443, portRangeMax: 443, remoteIpPrefix: "0.0.0.0/0" });
+    expect(rule("monitoring-faro")).toMatchObject({
+      portRangeMin: 12347, portRangeMax: 12347, remoteIpPrefix: "192.168.199.225/32",
+      securityGroupId: "monitoring-id",
+    });
     expect(find("openstack:networking/secGroupRule:SecGroupRule", "gateway-tcp9180").inputs).toMatchObject({
       portRangeMin: 9180, portRangeMax: 9180, remoteIpPrefix: "192.168.199.40/32", securityGroupId: "gateway-id",
     });
