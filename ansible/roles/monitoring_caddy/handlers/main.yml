@@ -21,3 +21,21 @@
     argv: [docker, compose, kill, -s, SIGHUP, prometheus]
     chdir: "{{ monitoring_compose_dir }}"
   changed_when: true
+
+- name: Перезапустить Loki
+  ansible.builtin.command:
+    argv: [docker, compose, restart, loki]
+    chdir: "{{ monitoring_compose_dir }}"
+  changed_when: true
+
+- name: Перезапустить Alloy
+  ansible.builtin.command:
+    argv: [docker, compose, restart, alloy]
+    chdir: "{{ monitoring_compose_dir }}"
+  changed_when: true
+
+- name: Обновить источники данных Grafana
+  ansible.builtin.command:
+    argv: [docker, compose, restart, grafana]
+    chdir: "{{ monitoring_compose_dir }}"
+  changed_when: true

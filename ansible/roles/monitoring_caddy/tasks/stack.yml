@@ -18,6 +18,8 @@
     mode: "0755"
   loop:
     - prometheus
+    - alloy
+    - loki
     - grafana/datasources
     - grafana/dashboards
     - dashboards
@@ -31,6 +33,7 @@
   loop:
     - { name: prometheus, uid: "65534" }
     - { name: grafana, uid: "472" }
+    - { name: loki, uid: "10001" }
 
 - name: Создать закрытый каталог секретов Compose
   ansible.builtin.file:
@@ -74,13 +77,35 @@
   notify: Перечитать конфигурацию Prometheus
   no_log: true
 
+- name: Установить конфигурацию Loki
+  ansible.builtin.copy:
+    src: loki.yml
+    dest: "{{ monitoring_compose_dir }}/loki/loki.yml"
+    mode: "0644"
+    validate: >-
+      docker run --rm --user 0:0 -v %s:/tmp/loki.yml:ro {{ loki_image }}
+      -config.file=/tmp/loki.yml -verify-config
+  notify: Перезапустить Loki
+
+- name: Установить конфигурацию Alloy
+  ansible.builtin.template:
+    src: alloy.alloy.j2
+    dest: "{{ monitoring_compose_dir }}/alloy/config.alloy"
+    mode: "0644"
+    validate: >-
+      docker run --rm -v %s:/tmp/config.alloy:ro {{ alloy_image }}
+      validate /tmp/config.alloy
+  notify: Перезапустить Alloy
+
 - name: Подготовить provisioning Grafana
   ansible.builtin.template:
     src: "{{ item }}.yml.j2"
     dest: "{{ monitoring_compose_dir }}/grafana/{{ item }}.yml"
     mode: "0644"
+  notify: Обновить источники данных Grafana
   loop:
     - datasources/prometheus
+    - datasources/loki
     - dashboards/cellestial
 
 - name: Установить дашборд Cellestial

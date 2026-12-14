@@ -30,6 +30,31 @@ services:
       - ./prometheus:/etc/prometheus:ro
       - {{ monitoring_data_dir }}/prometheus:/prometheus
 
+  loki:
+    image: {{ loki_image }}
+    restart: unless-stopped
+    mem_limit: 1g
+    command: [-config.file=/etc/loki/loki.yml, -target=all]
+    ports:
+      - "127.0.0.1:3100:3100"
+    volumes:
+      - ./loki:/etc/loki:ro
+      - {{ monitoring_data_dir }}/loki:/loki
+    networks:
+      - monitoring
+
+  alloy:
+    image: {{ alloy_image }}
+    restart: unless-stopped
+    mem_limit: 512m
+    network_mode: host
+    command:
+      - run
+      - --server.http.listen-addr=127.0.0.1:12345
+      - /etc/alloy/config.alloy
+    volumes:
+      - ./alloy:/etc/alloy:ro
+
   grafana:
     image: {{ grafana_image }}
     restart: unless-stopped
