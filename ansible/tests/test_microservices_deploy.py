@@ -320,6 +320,7 @@ class TemplateTests(TestCase):
             totp_encryption_key='fixture', app_refresh_token_ttl='720h', redis_password='fixture',
             microservices_aws={}, vault_workspace_cursor_key='fixture', vault_onlineconf_workspace_key='fixture',
             microservices_runtime_env={}, microservices_runtime_monitoring_scraper_ip='',
+            yookassa_shop_id='1', yookassa_secret_key='fixture', app_domain='example.test',
         )
         for name in defaults['microservices_order']:
             rendered = dict(line.split('=', 1) for line in env.render(
@@ -330,6 +331,8 @@ class TemplateTests(TestCase):
                              '/run/secrets/jwt/access-public.pem' if name in ('identity', 'workspace') else None)
             self.assertEqual(rendered.get('NOTEBOOK_PDF_SOCKET'),
                              '/run/notebook-pdf/pdf.sock' if name == 'workspace' else None)
+            self.assertEqual(rendered.get('YOOKASSA_RETURN_URL'),
+                             'https://example.test/billing' if name == 'workspace' else None)
             if name == 'identity':
                 self.assertEqual(rendered['ACCESS_TOKEN_TTL'], '7m')
                 self.assertEqual(rendered['JWT_SECRET'], 'legacy')

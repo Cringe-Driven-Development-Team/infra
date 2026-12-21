@@ -75,6 +75,7 @@ ansible-playbook verify.yml      # проверки из DoD (см. ниже)
 | `vault_avatars_s3_secret_key` | `avatars_s3_secret_key` |
 | `vault_session_key` | `session_key` |
 | `vault_bff_api_key` | `bff_api_key` |
+| `vault_yookassa_secret_key` | `yookassa_secret_key` |
 
 `avatars_s3_*` — ключ Go API только к объектам бакета аватарок (`AWS_ACCESS_KEY_ID`/`AWS_SECRET_ACCESS_KEY`),
 значения — выходы Pulumi `avatarsAccessKey` и `avatarsSecretKey` (`pulumi stack output <имя> --show-secrets`,

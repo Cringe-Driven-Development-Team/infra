@@ -60,6 +60,9 @@ totp_encryption_key: "{{ vault_totp_encryption_key }}"
 # S2S-ключ — один для BFF (BFF_KEY) и Go (BFF_API_KEY), [A-Za-z0-9_-] от 32 символов
 session_key: "{{ vault_session_key }}"
 bff_api_key: "{{ vault_bff_api_key }}"
+# ЮKassa для Workspace: тестовый магазин (YOOKASSA_TEST=true по умолчанию в backend); ключ — в vault
+yookassa_shop_id: "1573723"
+yookassa_secret_key: "{{ vault_yookassa_secret_key }}"
 # CA канала BFF → Go (infra#160): отдельный от runtime, PKCS#8. Ключ нужен только controller для подписи
 # leaf-сертификатов; на хосты и в контейнеры не попадает (RUNBOOK, «mTLS BFF → Go»)
 bff_mtls_ca_cert: "{{ vault_bff_mtls_ca_cert }}"
