@@ -17,5 +17,9 @@ firewall_removed_rules:
 # Сертификат mTLS этого хоста (infra#160, roles/app/tasks/mtls-cert.yml): серверный прокси Go
 app_mtls_name: server
 microservices_metrics_scraper_address: "{{ monitoring_private_ip | default('') }}"
+microservices_workspace_mcp:
+  client_id: codex-cellestial
+  client_name: Codex
+  redirect_uri: http://127.0.0.1:38766/callback
 node_exporter_bind_ip: "{{ app_backend_address }}"
 ansible_ssh_extra_args: "{{ gateway_proxy_ssh_args }}"

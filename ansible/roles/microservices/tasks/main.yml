@@ -14,6 +14,19 @@
     label: "{{ service }}"
   no_log: true
 
+- name: Validate Workspace MCP configuration
+  ansible.builtin.assert:
+    that:
+      - >-
+        microservices_workspace_mcp is mapping
+        and microservices_workspace_mcp.get(item) is string
+        and (microservices_workspace_mcp[item] | trim | length) > 0
+    fail_msg: Workspace MCP requires non-empty string values for client_id, client_name and redirect_uri.
+  loop: [client_id, client_name, redirect_uri]
+  when:
+    - "'workspace' in microservices_selected_services"
+    - microservices_workspace_mcp != {}
+
 - name: Prepare private deployment directories
   ansible.builtin.file:
     path: "{{ item }}"
