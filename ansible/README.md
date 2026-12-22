@@ -513,6 +513,33 @@ sshd на gateway пускает пересылку только на
 Откат версии повторно выкатывает прежний digest на VPS2, без возврата сервисов на gateway.
 Порядок выкатки и отката — [RUNBOOK.md](../RUNBOOK.md#go-и-postgres-на-vps2-infra59).
 
+### Внешний MCP Cellestial (infra#246)
+
+Backend CD рендерит `workspace.env` из `microservices_workspace_mcp` в
+[`group_vars/backend/vars.yml`](inventory/group_vars/backend/vars.yml).
+Workspace получает `MCP_PUBLIC_ORIGIN=https://{{ app_domain }}`, ID и имя клиента
+и адрес возврата. Пустой словарь выключает MCP. На командном стенде используются
+`https://cellestial.ru`, клиент `codex-cellestial` с именем `Codex` и адрес
+`http://127.0.0.1:38766/callback` на компьютере пользователя. Параметры клиента
+описаны в [README бэкенда](https://github.com/Cringe-Driven-Development-Team/backend/blob/main/README.md#внешний-mcp).
+
+1. Влить параметры в `infra/main` до запуска Backend CD.
+2. Выложить Workspace из выпуска с [backend PR #211](https://github.com/Cringe-Driven-Development-Team/backend/pull/211).
+   Штатный деплой применяет миграции, включая `00011_mcp_account_grants.sql`.
+   В отчёте CD сверить ревизию infra, выпуск и готовность Workspace.
+3. Выложить BFF и интерфейс из [frontend #383](https://github.com/Cringe-Driven-Development-Team/frontend/issues/383).
+   Caddy передаёт публичные пути по существующему правилу в BFF.
+
+После выкладки запрос к `https://cellestial.ru/mcp` без токена должен вернуть
+`401` и заголовок `WWW-Authenticate` со ссылкой на метаданные.
+`/.well-known/oauth-protected-resource/mcp` и
+`/.well-known/oauth-authorization-server` должны отвечать по HTTPS и содержать
+публичный origin. На тестовом аккаунте выполнить
+`codex mcp login cellestial --scopes notebooks:access`, подтвердить доступ и
+проверить `list_notebooks` и `read_cell` с известным сохранённым выводом. После
+отзыва подключения запрос с прежним токеном должен получить `401` с
+`error="invalid_token"` в `WWW-Authenticate`.
+
 ## SSH-туннель локального BFF к Go API (infra#155)
 
 Локальные клиент и BFF разработчика ходят в действующий Go на VPS2 через обычный SSH-туннель к его

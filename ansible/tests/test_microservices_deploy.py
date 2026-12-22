@@ -337,6 +337,74 @@ class TemplateTests(TestCase):
                 self.assertEqual(rendered['ACCESS_TOKEN_TTL'], '7m')
                 self.assertEqual(rendered['JWT_SECRET'], 'legacy')
 
+        backend_vars = yaml.safe_load(
+            (role.parents[1] / 'inventory/group_vars/backend/vars.yml').read_text())
+        configured = backend_vars['microservices_workspace_mcp']
+        self.assertEqual(defaults['microservices_workspace_mcp'], {})
+        expected_mcp = {
+            'MCP_PUBLIC_ORIGIN': 'https://example.test',
+            'MCP_CLIENT_ID': 'codex-cellestial',
+            'MCP_CLIENT_NAME': 'Codex',
+            'MCP_REDIRECT_URI': 'http://127.0.0.1:38766/callback',
+        }
+        cases = {
+            'undefined': {},
+            'default': {'microservices_workspace_mcp': defaults['microservices_workspace_mcp']},
+            'configured': {'microservices_workspace_mcp': configured},
+        }
+        for case, overrides in cases.items():
+            for name in defaults['microservices_order']:
+                with self.subTest(case=case, service=name):
+                    lines = env.render(values, service=name, app_access_token_ttl='7m', **overrides).splitlines()
+                    mcp = dict(line.split('=', 1) for line in lines if line.startswith('MCP_'))
+                    self.assertEqual(mcp, expected_mcp if case == 'configured' and name == 'workspace' else {})
+
+    def test_workspace_mcp_preflight(self):
+        import yaml
+
+        validation = 'Validate Workspace MCP configuration'
+        tasks = yaml.safe_load((driver.parents[1] / 'tasks/main.yml').read_text())
+        names = [task.get('name') for task in tasks]
+        self.assertIn(validation, names)
+        self.assertLess(names.index(validation), names.index('Write selected service application environments'))
+        play = [{
+            'hosts': 'localhost',
+            'connection': 'local',
+            'gather_facts': False,
+            'tasks': [tasks[names.index(validation)]],
+        }]
+        complete = {
+            'client_id': 'codex-cellestial',
+            'client_name': 'Codex',
+            'redirect_uri': 'http://127.0.0.1:38766/callback',
+        }
+        partial = {key: value for key, value in complete.items() if key != 'redirect_uri'}
+        cases = (
+            ('disabled', 'workspace', {}, True),
+            ('complete', 'workspace', complete, True),
+            ('partial', 'workspace', partial, False),
+            ('blank', 'workspace', dict(complete, client_name='   '), False),
+            ('wrong_type', 'workspace', dict(complete, client_id=123), False),
+            ('workspace_not_selected', 'identity', partial, True),
+        )
+        with tempfile.TemporaryDirectory() as temp:
+            playbook = Path(temp) / 'workspace-mcp.yml'
+            playbook.write_text(yaml.safe_dump(play))
+            for case, service, config, valid in cases:
+                with self.subTest(case=case):
+                    variables = {
+                        'microservices_selected_services': [service],
+                        'microservices_workspace_mcp': config,
+                    }
+                    result = subprocess.run(
+                        ['ansible-playbook', '-i', 'localhost,', str(playbook),
+                         '-e', json.dumps(variables)],
+                        cwd=temp, capture_output=True, text=True, timeout=30,
+                    )
+                    self.assertEqual(result.returncode == 0, valid, result.stdout + result.stderr)
+                    if not valid:
+                        self.assertIn('Workspace MCP requires', result.stdout)
+
     def test_prometheus_inventory_contains_private_paths_and_can_be_disabled(self):
         from jinja2 import Environment, StrictUndefined
 
