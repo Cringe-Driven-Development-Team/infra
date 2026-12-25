@@ -8,6 +8,8 @@ ansible_ssh_private_key_file: "{{ deploy_key_path }}"
 
 # Домен VPS (A-запись под управлением Pulumi: infra:domain)
 app_domain: cellestial.ru
+# Презентация защиты: статика роли caddy на gateway (A-запись на IP VPS1 заведена вручную, не в Pulumi)
+presentation_domain: presentation.cellestial.ru
 
 # Домен CDN бакета релизов (pulumi stack output cdnCustomDomain): с него браузер грузит чанки
 # releases/{sha}/. При пересоздании стека и бакета не меняется.

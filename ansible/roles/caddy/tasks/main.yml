@@ -42,6 +42,15 @@
       {{ caddy_app_environment.content | default('') | b64decode
       is search('(?m)^BFF_IMAGE_REF=') }}
 
+- name: Презентация защиты
+  ansible.builtin.copy:
+    src: presentation/
+    dest: "{{ app_compose_dir }}/caddy/presentation/"
+    owner: root
+    group: root
+    mode: "0644"
+    directory_mode: "0755"
+
 - name: Caddyfile
   ansible.builtin.template:
     src: Caddyfile.j2

@@ -764,6 +764,7 @@ class DeploymentChecks(unittest.TestCase):
             (ANSIBLE / "roles/caddy/templates/Caddyfile.j2").read_text()
         )
         return template.render(dict(app_domain="cellestial.ru",
+            presentation_domain="presentation.cellestial.ru",
             frontend_cdn_domain="cdn.example.org",
             frontend_static_domain="static.example.org",
             avatars_public_domain="avatars.example.org",
@@ -798,6 +799,7 @@ class DeploymentChecks(unittest.TestCase):
                     f'header_down Content-Security-Policy-Report-Only "{csp}"' in rendered, deployed)
                 # блок с политикой не съедает перевод строки перед адресом сайта
                 self.assertIn("\ncellestial.ru {\n", rendered)
+                self.assertIn("\npresentation.cellestial.ru {\n", rendered)
 
     def test_caddy_enforces_csp_when_report_only_is_off(self):
         # строка "false" — значение из -e caddy_csp_report_only=false

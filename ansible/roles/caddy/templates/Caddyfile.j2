@@ -71,3 +71,13 @@ http://:9180 {
 {% endif %}
 	}
 }
+
+# Презентация защиты: статический сайт из files/presentation роли
+{{ presentation_domain }} {
+	header {
+		X-Content-Type-Options nosniff
+		Strict-Transport-Security "max-age=31536000"
+	}
+	root * /etc/caddy/presentation
+	file_server
+}
