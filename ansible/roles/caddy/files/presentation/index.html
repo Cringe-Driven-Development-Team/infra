@@ -2,80 +2,119 @@
 <html lang="ru">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Cellestial | Защита</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cellestial — презентация</title>
+<meta name="description" content="Cellestial: код в браузере, вычисления на сервере. Cringe Driven Development × VK Education">
+<meta name="theme-color" content="#04021a">
+<link rel="icon" href="data:,">
 <style>
-html, body { margin: 0; height: 100%; background: #05021a; overflow: hidden; }
-body { display: grid; place-items: center; }
-/* Слайд 1920×1080 вписан в экран; видео позиционируется в процентах от него */
-#stage { position: relative; aspect-ratio: 16 / 9; width: min(100vw, 100vh * 16 / 9); width: min(100vw, 100dvh * 16 / 9); touch-action: pan-y pinch-zoom; }
-#slide { display: block; width: 100%; height: 100%; }
-video { position: absolute; object-fit: cover; }
-nav { position: fixed; right: 12px; bottom: 12px; display: flex; align-items: center; gap: 8px; font: 14px system-ui, sans-serif; color: #fff; opacity: .5; }
-nav:hover, nav:focus-within { opacity: 1; }
-button { width: 36px; height: 36px; border: 0; border-radius: 8px; background: #ffffff26; color: inherit; font-size: 18px; cursor: pointer; }
+  body { margin: 0; background: #04021a; }
+  main { min-height: 100dvh; display: grid; place-content: center; }
+  .slide { position: relative; width: min(100vw, 100dvh * 16 / 9); aspect-ratio: 16 / 9; }
+  .slide[hidden] { display: none; }
+  .slide img { display: block; width: 100%; height: 100%; }
+  /* Видео занимает весь слайд; запись чуть шире 16:9, поэтому cover подрезает края */
+  video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+  nav { position: fixed; right: 12px; bottom: 12px; display: flex; gap: 8px; opacity: .6; transition: opacity .2s; }
+  nav:hover, nav:focus-within { opacity: 1; }
+  :fullscreen nav:not(:hover, :focus-within) { opacity: 0; }
+  button { width: 44px; height: 44px; border: 1px solid #736bab; border-radius: 12px; background: #120e2e; color: #fff; font: 20px/1 system-ui, sans-serif; cursor: pointer; }
+  button:disabled { opacity: .35; cursor: default; }
+  button:focus-visible { outline: 2px solid #6fe7ec; outline-offset: 2px; }
 </style>
 </head>
 <body>
-<main id="stage"><img id="slide" alt=""></main>
-<nav aria-label="Слайды">
-<button id="prev" aria-label="Предыдущий слайд">‹</button>
-<span id="counter" aria-live="polite"></span>
-<button id="next" aria-label="Следующий слайд">›</button>
+<main>
+  <section class="slide"><img src="slides/01.webp" alt="Cellestial. Cringe Driven Development × VK Education"></section>
+  <section class="slide"><img loading="lazy" src="slides/02.webp" alt="Студенты. Наш экипаж. Ерофей Гаранин — Frontend &amp; Design. Денис Истратов — DevOps &amp; Frontend. Дарья Шпакова — Backend. Валентин Кунев — Backend"></section>
+  <section class="slide"><img loading="lazy" src="slides/03.webp" alt="Менторы. Центр управления полётами. Александр Батовкин — Backend. Ярослав Михалёв — Frontend. Дарья Ченцова — UX. Владислав Алёхин — DBMS"></section>
+  <section class="slide"><img loading="lazy" src="slides/04.webp" alt="Проблема и аудитория. Python в браузере нужен миллионам, но условия облаков непредсказуемы. 10 млн+ пользователей Colab в месяц, из них миллионы — студенты (Google, 2023). 0 гарантий ресурсов в бесплатном Colab, точные лимиты не публикуются (Colab FAQ). 1 сек: в DataSphere оплата за каждую секунду расчёта, цена не фиксирована (тарифы DataSphere). Студентам и дата-сайентистам нужен Python без установки и сюрпризов"></section>
+  <section class="slide"><img loading="lazy" src="slides/05.webp" alt="Решение · Cellestial. Код в браузере, вычисления на сервере. Ваш браузер: код и текст в блокноте → сервер Cellestial: запуск кода в окружении Python → результат: графики и вывод в блокноте. Без установки Python. Справа — блокнот Cellestial на экране телефона"></section>
+  <section class="slide"><img loading="lazy" src="slides/06.webp" alt="Демонстрация">
+    <video id="demo" src="video/demo.mp4" preload="none" muted playsinline aria-label="Демонстрация работы Cellestial, без звука"></video></section>
+  <section class="slide"><img loading="lazy" src="slides/07.webp" alt="Инфраструктура · Selectel. Как устроено облако Cellestial. Файлы фронтенда: S3 → CDN → браузер. Браузер → Gateway (Caddy + BFF, публичный вход) → по s2s, mTLS → Backend (Go API, микросервисы, PostgreSQL, Redis) → по mTLS → Runtime-VPS (исполнение кода, отдельные машины). Backend и Runtime-VPS — в приватной сети. Pulumi — облачные ресурсы: сети, серверы и доступы. Ansible — настройка и деплой: подготовка хостов и приложений. Go API — runtime-VPS: создание и удаление машин"></section>
+  <section class="slide"><img loading="lazy" src="slides/08.webp" alt="Жизненный цикл VPS · OpenStack. VPS на время сессии. Готовый пул → сессия пользователя → удаление VPS. OpenStack пополняет пул и удаляет VPS"></section>
+  <section class="slide"><img loading="lazy" src="slides/09.webp" alt="Выполнение кода · Runtime VPS. Как выполняется код. Backend отправляет код ячейки по mTLS в Runtime VPS, одна сессия на VPS. Агент: очередь команд, управление kernel. В Docker-контейнере Jupyter Server передаёт код и сообщения, Python kernel исполняет код ячейки. Вывод возвращается обратно, результат — в блокноте"></section>
+  <section class="slide"><img loading="lazy" src="slides/10.webp" alt="Экономика · расчётная модель. Модель выходит в плюс. Актуальные тарифы, лимиты на месяц: Free — 0 ₽/мес, 2 часа; Lite — 850 ₽/мес, 20 часов; Pro — 3 200 ₽/мес, 80 часов. Выручка 28 750 ₽, расходы 20 237 ₽, остаток +8 513 ₽, расчётная маржа ≈30%. За месяц, 100 активных: 80 Free / 15 Lite / 5 Pro. Использование лимитов — 50%, без зарплат, рекламы и налогов"></section>
+  <section class="slide"><img loading="lazy" src="slides/11.webp" alt="Технические решения. Фронтенд и BFF. Frontend рисует интерфейс: React, Zustand. BFF ведёт сессию: Bun. Frontend отправляет запрос с cookie, BFF возвращает HTML и JSON. Общий код: монорепозиторий, Turborepo"></section>
+  <section class="slide"><img loading="lazy" src="slides/12.webp" alt="Уже реализовано. Cellestial MCP. Подключаем внешнего ИИ-агента к блокнотам. Внешний ИИ-агент запрашивает чтение, правку или запуск ячейки → BFF направляет запросы в Workspace → Workspace / MCP проверяет права доступа и выполняет вызовы MCP → блокнот и Python-окружение: читает доступные блокноты, в своих — правит и запускает ячейки. Пользователь подтверждает доступ через OAuth"></section>
+  <section class="slide"><img loading="lazy" src="slides/13.webp" alt="Планы на будущее. Развитие Cellestial. Ветки экспериментов: сравнение кода и результатов. ИИ-помощник в блокноте: объяснение ошибок и подсказки по коду. История запусков: код, данные и результаты каждого запуска. GPU для блокнотов: запуск ресурсоёмких ML-задач"></section>
+  <section class="slide"><img loading="lazy" src="slides/14.webp" alt="Спасибо за внимание. Готовы ответить на ваши вопросы"></section>
+</main>
+<nav aria-label="Навигация по слайдам">
+  <button id="prev" aria-label="Предыдущий слайд">←</button>
+  <button id="next" aria-label="Следующий слайд">→</button>
+  <button id="full" aria-label="На весь экран">⛶</button>
 </nav>
 <script>
-const titles = ['Cellestial', 'Наш экипаж', 'Центр управления полётами', 'Python в браузере нужен миллионам, но условия облаков непредсказуемы',
-  'Код в браузере, вычисления на сервере', 'Демонстрация', 'Как устроено облако Cellestial', 'VPS на время сессии', 'Как выполняется код',
-  'Модель выходит в плюс', 'Фронтенд и BFF', 'Продуктовое развитие', 'Техническое развитие', 'Спасибо за внимание'];
-// Положение видео на слайде 1920×1080: x, y, ширина, высота, скругление
-const videos = { 5: [1010, 90, 789.27, 900, 24], 6: [280, 230, 1360, 765, 24] };
-const $ = id => document.getElementById(id);
-const stage = $('stage');
-const current = () => Math.min(titles.length, Math.max(1, parseInt(location.hash.slice(1), 10) || 1));
-const go = n => { if (n >= 1 && n <= titles.length) location.hash = n; };
+  const slides = [...document.querySelectorAll('.slide')];
+  const [prev, next, full] = document.querySelectorAll('nav button');
+  const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  let current = -1;
 
-function show() {
-  const n = current();
-  $('slide').src = `${n}.webp`;
-  $('slide').alt = `Слайд ${n}. ${titles[n - 1]}`;
-  $('counter').textContent = `${n} / ${titles.length}`;
-  $('prev').disabled = n === 1;
-  $('next').disabled = n === titles.length;
-  stage.querySelector('video')?.remove();
-  if (videos[n]) {
-    const [x, y, w, h, r] = videos[n];
-    const video = document.createElement('video');
-    Object.assign(video, { src: `${n}.mp4`, muted: true, autoplay: true, controls: true, playsInline: true });
-    video.style.cssText = `left:${x / 19.2}%;top:${y / 10.8}%;width:${w / 19.2}%;height:${h / 10.8}%;border-radius:${r / w * 100}% / ${r / h * 100}%`;
-    // Нет файла — остаётся кадр видео на картинке слайда
-    video.onerror = () => video.remove();
-    stage.append(video);
+  function render() {
+    const n = Number(location.hash.slice(1));
+    const i = Number.isInteger(n) && n >= 1 && n <= slides.length ? n - 1 : 0;
+    if (i === current) return;
+    current = i;
+    slides.forEach((slide, k) => {
+      slide.hidden = k !== i;
+      slide.querySelector('video')?.pause();
+    });
+    prev.disabled = i === 0;
+    next.disabled = i === slides.length - 1;
+    // Соседний слайд грузим заранее, чтобы переход и старт видео были мгновенными
+    if (slides[i + 1]) {
+      slides[i + 1].querySelector('img').loading = 'eager';
+      slides[i + 1].querySelector('video')?.setAttribute('preload', 'auto');
+    }
+    // Браузер может запретить автозапуск — тогда остаётся кадр со слайда
+    if (!reduced) slides[i].querySelector('video')?.play().catch(() => {});
   }
-  if (n < titles.length) new Image().src = `${n + 1}.webp`;
-}
+  function go(i) {
+    if (i >= 0 && i < slides.length) location.hash = i + 1;
+  }
+  // У видео нет панели плеера: пауза — кликом по нему или клавишей K
+  function togglePlay() {
+    const video = slides[current].querySelector('video');
+    if (video?.paused) video.play().catch(() => {});
+    else video?.pause();
+  }
+  function toggleFull() {
+    if (document.fullscreenElement) document.exitFullscreen();
+    else document.documentElement.requestFullscreen?.();
+  }
 
-addEventListener('hashchange', show);
-addEventListener('keydown', e => {
-  if (e.ctrlKey || e.metaKey || e.altKey || e.target.closest('video, button') && e.key === ' ') return;
-  const to = { ArrowRight: current() + 1, PageDown: current() + 1, ' ': current() + 1, ArrowLeft: current() - 1, PageUp: current() - 1, Home: 1, End: titles.length }[e.key];
-  if (to !== undefined) { e.preventDefault(); go(to); }
-  else if (e.code === 'KeyF') document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen?.();
-});
-$('prev').onclick = () => go(current() - 1);
-$('next').onclick = () => go(current() + 1);
-let startX = null, swiped = false;
-stage.addEventListener('pointerdown', e => { startX = e.target.closest('video') ? null : e.clientX; swiped = false; });
-stage.addEventListener('pointerup', e => {
-  if (startX === null) return;
-  const dx = e.clientX - startX;
-  if (Math.abs(dx) > 40) { swiped = true; go(current() + (dx < 0 ? 1 : -1)); }
-});
-// Клик по левой трети — назад, по остальному — вперёд
-stage.addEventListener('click', e => {
-  if (swiped || e.target.closest('video')) return;
-  go(current() + (e.clientX - stage.getBoundingClientRect().left < stage.clientWidth / 3 ? -1 : 1));
-});
-show();
+  addEventListener('keydown', (e) => {
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    if (e.key === ' ' && e.target.closest?.('button')) return;
+    const action = {
+      ArrowRight: () => go(current + 1), PageDown: () => go(current + 1), ' ': () => go(current + 1),
+      ArrowLeft: () => go(current - 1), PageUp: () => go(current - 1),
+      Home: () => go(0), End: () => go(slides.length - 1), f: toggleFull, а: toggleFull, k: togglePlay, л: togglePlay,
+    }[e.key];
+    if (!action) return;
+    e.preventDefault();
+    action();
+  });
+
+  let startX = null;
+  addEventListener('touchstart', (e) => {
+    startX = e.touches.length === 1 ? e.touches[0].clientX : null;
+  }, { passive: true });
+  addEventListener('touchend', (e) => {
+    if (startX === null) return;
+    const dx = e.changedTouches[0].clientX - startX;
+    if (Math.abs(dx) > 50) go(current + (dx < 0 ? 1 : -1));
+    startX = null;
+  });
+
+  prev.onclick = () => go(current - 1);
+  next.onclick = () => go(current + 1);
+  full.onclick = toggleFull;
+  document.querySelectorAll('video').forEach((video) => { video.onclick = togglePlay; });
+  addEventListener('hashchange', render);
+  render();
 </script>
 </body>
 </html>
