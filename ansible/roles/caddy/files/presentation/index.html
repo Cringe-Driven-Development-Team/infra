@@ -13,8 +13,8 @@
   .slide { position: relative; width: min(100vw, 100dvh * 16 / 9); aspect-ratio: 16 / 9; }
   .slide[hidden] { display: none; }
   .slide img { display: block; width: 100%; height: 100%; }
-  /* Видео занимает весь слайд; запись чуть шире 16:9, поэтому cover подрезает края */
-  video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+  /* Видео занимает всё окно; cover подрезает края, если пропорции окна другие */
+  video { position: fixed; inset: 0; width: 100%; height: 100%; object-fit: cover; }
   nav { position: fixed; right: 12px; bottom: 12px; display: flex; gap: 8px; opacity: .6; transition: opacity .2s; }
   nav:hover, nav:focus-within { opacity: 1; }
   :fullscreen nav:not(:hover, :focus-within) { opacity: 0; }
@@ -49,7 +49,6 @@
 <script>
   const slides = [...document.querySelectorAll('.slide')];
   const [prev, next, full] = document.querySelectorAll('nav button');
-  const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
   let current = -1;
 
   function render() {
@@ -69,12 +68,16 @@
       slides[i + 1].querySelector('video')?.setAttribute('preload', 'auto');
     }
     // Браузер может запретить автозапуск — тогда остаётся кадр со слайда
-    if (!reduced) slides[i].querySelector('video')?.play().catch(() => {});
+    const video = slides[i].querySelector('video');
+    if (video) {
+      video.currentTime = 0;
+      video.play().catch(() => {});
+    }
   }
   function go(i) {
     if (i >= 0 && i < slides.length) location.hash = i + 1;
   }
-  // У видео нет панели плеера: пауза — кликом по нему или клавишей K
+  // У видео нет панели плеера: пауза — клавишей K
   function togglePlay() {
     const video = slides[current].querySelector('video');
     if (video?.paused) video.play().catch(() => {});
@@ -112,7 +115,8 @@
   prev.onclick = () => go(current - 1);
   next.onclick = () => go(current + 1);
   full.onclick = toggleFull;
-  document.querySelectorAll('video').forEach((video) => { video.onclick = togglePlay; });
+  document.querySelector('main').onclick = () => go(current + 1);
+  document.querySelectorAll('video').forEach((video) => { video.onended = () => go(current + 1); });
   addEventListener('hashchange', render);
   render();
 </script>
