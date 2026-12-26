@@ -280,6 +280,8 @@ BFF сам разбирает остальное: маршруты своего 
 - HTML берётся из образа BFF своего коммита, не из бакета: S3-указатель `current.json` и копия
   корневого `index.html` версию на проде больше не меняют. Чанки JS и CSS браузер грузит с CDN
   каталога своего релиза `releases/{sha}/` (`frontend_cdn_domain`), через Caddy они не идут.
+- `presentation_domain` — презентация защиты: Caddy отдаёт статику `roles/caddy/files/presentation/`
+  (слайды `N.webp`, видео слайда `N.mp4`). Нет mp4 — на слайде остаётся неподвижный кадр.
 - До первой выкатки BFF (в `.env` на VPS нет `BFF_IMAGE_REF`) Caddy на всех путях, кроме `/health`,
   отвечает `503` с телом `BFF is not deployed`.
 - Все ответы Caddy несут `X-Content-Type-Options: nosniff` и `Strict-Transport-Security: max-age=31536000`
