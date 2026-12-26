@@ -13,10 +13,6 @@ pulumi/Pulumi.*.yaml
 *-export.json
 cellestial-*.json
 
-# Ansible
-ansible/clouds.yaml
-*.retry
-
 # Misc
 secrets.txt
 .DS_Store
@@ -26,4 +22,3 @@ __pycache__/
 *.bak
 
 Claude outputs/
-docs/superpowers/

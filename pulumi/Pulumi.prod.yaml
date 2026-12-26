@@ -3,44 +3,7 @@ config:
   selectel:domainName: "631994"
   selectel:authUrl: https://cloud.api.selcloud.ru/identity/v3/
   selectel:authRegion: ru-9
-  infra:name: pulumi-cellestial
-  infra:serviceUserName: cellestialSystemUser
-  infra:pool: ru-9
-  infra:zone: ru-9a
-  infra:volumeType: fast.ru-9a
-  infra:gatewayFlavorName: SL1.2-8192
-  infra:imageName: Ubuntu 24.04 LTS 64-bit
-  # Образ runtime-VPS — scripts/build-runtime-image.sh (infra#134): тот же id — runtime_image_id в ansible vars.yml
-  infra:runtimeImageId: 269c2e99-652f-4636-98ec-e919abf095c0
-  infra:sshPublicKey: ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIK0odNAHfl8l5IbkfcuP9I5HSDeShI+4rZ/gTHAkVw6E redtea@MacBook-Air-RedTea.local
-  infra:sshPublicKeys:
-    - ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIK0odNAHfl8l5IbkfcuP9I5HSDeShI+4rZ/gTHAkVw6E redtea@MacBook-Air-RedTea.local
-    - ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAICjLHZfhl3FfnhWRGcqQ0o1x2e8W6D9ocC5qNfI1IzCe oleg@wsl-selectel_release-2026-09-26
-    - ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGdLUKIUytZP0VfYJsLvgcgAESHa6irTZaG5oAzIKmwM cunev@ROGStrixG814JIR
   infra:domain: cellestial.ru
   infra:dnsZone: cellestial.ru.
   infra:dnsProjectId: 93af1a9f31094257be483e9b24663a5f
-  infra:cdn: "true"
-  infra:cdnDomain: cdn.cellestial.ru
-  infra:avatarsDomain: avatars.cellestial.ru
-  infra:staticDomain: static.cellestial.ru
   infra:docsDomain: docs.cellestial.ru
-  infra:backend: "true"
-  infra:backendFlavorName: SL1.2-4096
-  infra:auxiliary: "true"
-  infra:auxiliaryFlavorName: SL1.2-4096
-  infra:runtime: "true"
-  infra:runtimeFlavorName: SL1.1-2048
-  infra:runtimeVolumeType: fast.ru-9a
-  infra:hooksDomain: hooks.cellestial.ru
-  infra:grafanaDomain: grafana.cellestial.ru
-  infra:monitoringPrivateIp: 192.168.199.40
-  infra:monitoringFlavorName: SL1.4-8192
-  infra:auxiliaryBackupBucket: cellestial-auxiliary-backups-0
-  infra:auxiliaryBackupPool: ru-1
-  infra:s3Pool: ru-7
-  infra:s3Bucket: cellestial-frontend-releases-0
-  infra:s3PublicRead: "false"
-  infra:avatarsBucket: cellestial-avatars-0
-  infra:privateFilesBucket: cellestial-private-files-0
-  infra:staticBucket: cellestial-static-0

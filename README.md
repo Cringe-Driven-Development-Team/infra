@@ -1,34 +1,24 @@
 # infra
 
-Стенд в Selectel: одна VPS + объектное хранилище S3 + DNS.
+Проект законсервирован: прод остановлен и удалён, серверов, бакетов и CDN больше нет. Последняя версия
+рабочей инфраструктуры (Pulumi, Ansible, RUNBOOK) — коммит
+[7ab117f](https://github.com/Cringe-Driven-Development-Team/infra/tree/7ab117f).
 
-- `pulumi/` — инфраструктура как код: проект, сервисный пользователь (+S3-ключи), сети,
-  VPS (публичный IP), A-запись домена и S3-бакеты: публичные под фронт и под статику (источники CDN),
-  публичный под аватарки (бэкенд, без CDN), приватный под ноутбуки (бэкенд, без CDN).
-  См. `pulumi/README.md`, «Бакеты».
-- `ansible/` — настройка сервера: пользователь, SSH-hardening, firewall, Docker + Compose,
-  Caddy с Let's Encrypt. См. `ansible/README.md`.
+| Адрес | Куда ведёт |
+|---|---|
+| `cellestial.ru` | GitHub Pages этого репозитория: `site/` перенаправляет на [демо](https://cellestial-app.github.io/) |
+| `docs.cellestial.ru` | GitHub Pages репозитория [docs](https://github.com/Cringe-Driven-Development-Team/docs) |
 
-На единственной VPS крутится Docker Compose: Caddy, Go API, Postgres
-(схемы: docs/deployment.html, docs/infra.html; вариант с двумя VPS заморожен в docs/bff/infra.html).
+В Selectel остался проект `infra-shared` (стек `pulumi/bootstrap`): DNS-зона `cellestial.ru.` и бакет
+стейта Pulumi. Записи зоны — в `pulumi/index.ts`, их применяет workflow «Инфраструктура» после мержа.
+Без продления домена `cellestial.ru` демо остаётся доступным по адресу `cellestial-app.github.io`.
 
-Порядок: `pulumi up` → `ansible-playbook bootstrap.yml` → `site.yml` → `verify.yml`.
-Пошаговая инструкция со всеми командами и значениями «что вводить руками» — [RUNBOOK.md](RUNBOOK.md).
+## Локально
 
-## Ansible Vault
+Доступ настраивается по [pulumi/bootstrap/README.md](pulumi/bootstrap/README.md).
 
-Для правки секретов и локального запуска инфраструктурных playbook'ов нужен пароль
-Vault. Получи его лично у Дениса или менторов и сохрани вне репозитория в
-`~/.config/cdd-vault-pass` с правами `600`; путь к файлу задай через
-`ANSIBLE_VAULT_PASSWORD_FILE`. Правь секреты через `ansible-vault edit` — при
-сохранении файл шифруется обратно. Коммить только зашифрованный `vault.yml`.
-Подробный порядок и команды — [Секреты (ansible-vault)](ansible/README.md#секреты-ansible-vault).
-
-Версии приложений VPS3 выбираются из `/opt/hooks/releases.json` (desired/confirmed),
-а не из inventory; обычный infra apply сохраняет выбранные digest обоих сервисов.
-Первая установка и восстановление состояния описаны в [RUNBOOK](RUNBOOK.md#состояние-релизов-vps3-первая-установка-и-восстановление).
-
-VPS3 application releases use [auxiliary-deploy.yml](.github/workflows/auxiliary-deploy.yml).
-A successful publisher dispatches one immutable digest; infrastructure apply keeps the
-selection in `/opt/hooks/releases.json`. All production writers share `infra-production`.
-See [RUNBOOK.md](RUNBOOK.md) for initialization and recovery.
+```bash
+cd pulumi && pulumi install && bun test
+source bootstrap/env.sh
+./teardown.sh preview   # план на копии стейта, прод не меняется
+```
