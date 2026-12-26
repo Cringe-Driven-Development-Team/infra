@@ -20,7 +20,8 @@ microservices_ports:
 microservices_limits:
   identity: { memory: 256m, cpu: "0.75" }
   workspace: { memory: 768m, cpu: "1.25" }
-  environments: { memory: 512m, cpu: "0.75" }
+  # Пул готовится параллельно: около 65 МБ и 55 с CPU на каждую VPS (замер на проде), при пуле 15 — около 1 ГБ
+  environments: { memory: 1536m, cpu: "1.5" }
   onlineconf: { memory: 192m, cpu: "0.5" }
 microservices_tls:
   identity: { cn: identity.internal.cellestial.ru, san: identity.internal.cellestial.ru, usage: "serverAuth,clientAuth", owner: 10001 }
