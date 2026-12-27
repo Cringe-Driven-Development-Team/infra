@@ -1,34 +1,97 @@
-# infra
+<h1 align="center">Cellestial</h1>
 
-Стенд в Selectel: одна VPS + объектное хранилище S3 + DNS.
+<div align="center">
 
-- `pulumi/` — инфраструктура как код: проект, сервисный пользователь (+S3-ключи), сети,
-  VPS (публичный IP), A-запись домена и S3-бакеты: публичные под фронт и под статику (источники CDN),
-  публичный под аватарки (бэкенд, без CDN), приватный под ноутбуки (бэкенд, без CDN).
-  См. `pulumi/README.md`, «Бакеты».
-- `ansible/` — настройка сервера: пользователь, SSH-hardening, firewall, Docker + Compose,
-  Caddy с Let's Encrypt. См. `ansible/README.md`.
+Инфраструктура аналога Google Colab от команды «Cringe Driven Development»
 
-На единственной VPS крутится Docker Compose: Caddy, Go API, Postgres
-(схемы: docs/deployment.html, docs/infra.html; вариант с двумя VPS заморожен в docs/bff/infra.html).
+[![Сервис cellestial.ru](https://img.shields.io/badge/cellestial.ru-7A5AF8?style=for-the-badge&logo=googlechrome&logoColor=white)](https://cellestial.ru)
+[![Организация на GitHub](https://img.shields.io/badge/Организация-24292F?style=for-the-badge&logo=github&logoColor=white)](https://github.com/Cringe-Driven-Development-Team)
+[![Доска задач](https://img.shields.io/badge/Доска_задач-1F6FEB?style=for-the-badge&logo=github&logoColor=white)](https://github.com/orgs/Cringe-Driven-Development-Team/projects/1)
+[![Макеты в Figma](https://img.shields.io/badge/Макеты-F24E1E?style=for-the-badge&logo=figma&logoColor=white)](https://www.figma.com/design/7iaVDGiwzQk2vZIB5ogVlq/Colab)
+[![Документация](https://img.shields.io/badge/Документация-5C73E7?style=for-the-badge&logo=vitepress&logoColor=white)](https://docs.cellestial.ru/documentation/)
+[![Фронтенд](https://img.shields.io/badge/Фронтенд-3178C6?style=for-the-badge&logo=typescript&logoColor=white)](https://github.com/Cringe-Driven-Development-Team/frontend)
+[![Бэкенд](https://img.shields.io/badge/Бэкенд-00ADD8?style=for-the-badge&logo=go&logoColor=white)](https://github.com/Cringe-Driven-Development-Team/backend)
 
-Порядок: `pulumi up` → `ansible-playbook bootstrap.yml` → `site.yml` → `verify.yml`.
-Пошаговая инструкция со всеми командами и значениями «что вводить руками» — [RUNBOOK.md](RUNBOOK.md).
+</div>
 
-## Ansible Vault
+## Навигация
 
-Для правки секретов и локального запуска инфраструктурных playbook'ов нужен пароль
-Vault. Получи его лично у Дениса или менторов и сохрани вне репозитория в
-`~/.config/cdd-vault-pass` с правами `600`; путь к файлу задай через
-`ANSIBLE_VAULT_PASSWORD_FILE`. Правь секреты через `ansible-vault edit` — при
-сохранении файл шифруется обратно. Коммить только зашифрованный `vault.yml`.
-Подробный порядок и команды — [Секреты (ansible-vault)](ansible/README.md#секреты-ansible-vault).
+- 🚀 Начало работы
+  - [Запуск стенда](docs/operations.md#запуск-стенда)
+  - [Проверки перед PR](ansible/README.md#проверки-pr-без-секретов)
+- 📚 Документация
+  - [Пошаговая настройка стенда](RUNBOOK.md)
+  - [Ресурсы Selectel и ручные настройки](SUMMARY.md)
+  - [Секреты Ansible Vault](docs/operations.md#ansible-vault)
+  - [CI и выкатка](ansible/README.md#cicd-инфраструктуры)
+  - [Релизы VPS3](docs/operations.md#релизы-vps3)
+  - [Мониторинг](RUNBOOK.md#мониторинг-vps4)
+  - [Архитектура проекта](https://docs.cellestial.ru/documentation/architecture/)
+- 🛠 Разработка
+  - [Pulumi](pulumi/README.md)
+  - [Ansible](ansible/README.md)
+  - [Скрипты](scripts/)
+  - [Правила работы с задачами](https://github.com/Cringe-Driven-Development-Team/.github/blob/main/CONTRIBUTING.md)
+  - [Инструкции для агентов](AGENTS.md)
 
-Версии приложений VPS3 выбираются из `/opt/hooks/releases.json` (desired/confirmed),
-а не из inventory; обычный infra apply сохраняет выбранные digest обоих сервисов.
-Первая установка и восстановление состояния описаны в [RUNBOOK](RUNBOOK.md#состояние-релизов-vps3-первая-установка-и-восстановление).
+## Команда
 
-VPS3 application releases use [auxiliary-deploy.yml](.github/workflows/auxiliary-deploy.yml).
-A successful publisher dispatches one immutable digest; infrastructure apply keeps the
-selection in `/opt/hooks/releases.json`. All production writers share `infra-production`.
-See [RUNBOOK.md](RUNBOOK.md) for initialization and recovery.
+<table>
+  <thead>
+    <tr>
+      <th>🎨 Frontend + Design</th>
+      <th>⚙️ DevOps</th>
+      <th colspan="2">🗄️ Backend</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td align="center">
+        <a href="https://github.com/ManInTheCoat"><img src=".github/assets/team/ManInTheCoat.png" width="80" height="80" alt="Аватар: Ерофей Гаранин"></a><br>
+        <a href="https://github.com/ManInTheCoat">Ерофей Гаранин</a>
+      </td>
+      <td align="center">
+        <a href="https://github.com/iRedTea"><img src=".github/assets/team/iRedTea.png" width="80" height="80" alt="Аватар: Денис Истратов"></a><br>
+        <a href="https://github.com/iRedTea">Денис Истратов</a>
+      </td>
+      <td align="center">
+        <a href="https://github.com/GrayMouse9"><img src=".github/assets/team/GrayMouse9.png" width="80" height="80" alt="Аватар: Дарья Шпакова"></a><br>
+        <a href="https://github.com/GrayMouse9">Дарья Шпакова</a>
+      </td>
+      <td align="center">
+        <a href="https://github.com/MrDuckVC"><img src=".github/assets/team/MrDuckVC.png" width="80" height="80" alt="Аватар: Валентин Кунев"></a><br>
+        <a href="https://github.com/MrDuckVC">Валентин Кунев</a>
+      </td>
+    </tr>
+  </tbody>
+</table>
+
+### Менторы
+
+<table>
+  <thead>
+    <tr>
+      <th>💻 Frontend</th>
+      <th>🗄️ Backend</th>
+      <th>🎨 UX</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td align="center">
+        <a href="https://github.com/YarikMix"><img src=".github/assets/team/YarikMix.png" width="80" height="80" alt="Аватар: Ярослав Михалёв"></a><br>
+        <a href="https://github.com/YarikMix">Ярослав Михалёв</a>
+      </td>
+      <td align="center">
+        <a href="https://github.com/blackHATred"><img src=".github/assets/team/blackHATred.png" width="80" height="80" alt="Аватар: Александр Батовкин"></a><br>
+        <a href="https://github.com/blackHATred">Александр Батовкин</a>
+      </td>
+      <td align="center">
+        <a href="https://t.me/dewon_d"><img src=".github/assets/team/dewon_d.png" width="80" height="80" alt="Аватар: Дарья Ченцова"></a><br>
+        <a href="https://t.me/dewon_d">Дарья Ченцова</a>
+      </td>
+    </tr>
+  </tbody>
+</table>
+
+<img src=".github/assets/footer-wave.svg" width="100%" alt="">
