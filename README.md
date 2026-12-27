@@ -1,5 +1,7 @@
 <h1 align="center">Cellestial</h1>
 
+![Главная страница Cellestial со списком блокнотов](.github/assets/cellestial-home.png)
+
 <div align="center">
 
 Инфраструктура аналога Google Colab от команды «Cringe Driven Development»
